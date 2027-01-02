@@ -90,8 +90,19 @@ pub struct Way {
     pub arrival: Arrival,
 }
 
+/// Where a table keeps a board: under its own id, or, when every player has one,
+/// under the id and the player.
+pub fn key(board: &Board, actor: &str) -> String {
+    match board.each {
+        true => format!("{}@{actor}", board.id),
+        false => board.id.clone(),
+    }
+}
+
 /// A board as a table has it now.
 pub struct Table {
+    /// Where the table keeps it.
+    pub key: String,
     pub board: Board,
     pub kept: Kept,
     pub(super) map: Map,
@@ -123,38 +134,49 @@ pub fn deal(document: &Value, kept: &Value, seats: &[String]) -> Value {
             all[id] = kept[id].clone();
             continue;
         };
-        let fresh = !kept[id].is_object();
-        let mut table = Kept::deserialize(&kept[id]).unwrap_or_default();
-        for stock in &board.pieces {
-            let owners: Vec<(usize, &str)> = match stock.owner {
-                Owner::Table if fresh => vec![(0, "")],
-                Owner::Table => vec![],
-                Owner::Player => (seats.iter().enumerate())
-                    .filter(|(_, seat)| !table.seats.contains(seat))
-                    .map(|(at, seat)| (at, seat.as_str()))
-                    .collect(),
-            };
-            for (seat, owner) in owners {
-                for n in 0..stock.each as usize {
-                    let turn = seat * stock.each as usize + n;
-                    let start = stock.start.get(turn % stock.start.len().max(1));
-                    table.pieces.push(Token {
-                        id: format!("{}:{owner}:{}", stock.id, n + 1),
-                        stock: stock.id.clone(),
-                        owner: owner.into(),
-                        at: start.cloned().map(Position::Place),
-                    });
-                }
+        if board.each {
+            for seat in seats {
+                let key = key(&board, seat);
+                all[&key] = json!(dealt(&board, &kept[&key], std::slice::from_ref(seat)));
             }
+            continue;
         }
-        for seat in seats {
-            if !table.seats.contains(seat) {
-                table.seats.push(seat.clone());
-            }
-        }
-        all[id] = json!(table);
+        all[id] = json!(dealt(&board, &kept[id], seats));
     }
     all
+}
+
+fn dealt(board: &Board, kept: &Value, seats: &[String]) -> Kept {
+    let fresh = !kept.is_object();
+    let mut table = Kept::deserialize(kept).unwrap_or_default();
+    for stock in &board.pieces {
+        let owners: Vec<(usize, &str)> = match stock.owner {
+            Owner::Table if fresh => vec![(0, "")],
+            Owner::Table => vec![],
+            Owner::Player => (seats.iter().enumerate())
+                .filter(|(_, seat)| !table.seats.contains(seat))
+                .map(|(at, seat)| (at, seat.as_str()))
+                .collect(),
+        };
+        for (seat, owner) in owners {
+            for n in 0..stock.each as usize {
+                let turn = seat * stock.each as usize + n;
+                let start = stock.start.get(turn % stock.start.len().max(1));
+                table.pieces.push(Token {
+                    id: format!("{}:{owner}:{}", stock.id, n + 1),
+                    stock: stock.id.clone(),
+                    owner: owner.into(),
+                    at: start.cloned().map(Position::Place),
+                });
+            }
+        }
+    }
+    for seat in seats {
+        if !table.seats.contains(seat) {
+            table.seats.push(seat.clone());
+        }
+    }
+    table
 }
 
 /// `A` to `Z`, then `AA`, as on a spreadsheet.
@@ -217,10 +239,12 @@ pub fn price_words(price: &Price, names: &dyn Fn(&str) -> String) -> String {
 }
 
 impl Table {
-    /// Read one board of a book as a table has it. `kept` holds every board.
-    pub fn new(document: &Value, kept: &Value, id: &str) -> Result<Table, String> {
+    /// Read one board of a book as a table has it, or `actor`'s own one when every
+    /// player has one. `kept` holds every board.
+    pub fn new(document: &Value, kept: &Value, id: &str, actor: &str) -> Result<Table, String> {
         let board = read(document, id)?;
-        let mut kept = Kept::deserialize(&kept[id]).map_err(|err| err.to_string())?;
+        let key = key(&board, actor);
+        let mut kept = Kept::deserialize(&kept[&key]).map_err(|err| err.to_string())?;
         let stock = |id: &str| board.pieces.iter().find(|row| row.id == id);
         // A kind that the book dropped is off the table.
         kept.pieces.retain(|token| stock(&token.stock).is_some());
@@ -241,7 +265,12 @@ impl Table {
             crossings: kept.crossings.clone(),
         };
         let map = Map::new(&board, &live).map_err(|why| why[0].message.clone())?;
-        Ok(Table { board, kept, map })
+        Ok(Table {
+            key,
+            board,
+            kept,
+            map,
+        })
     }
 
     /// The pieces of one kind that a character may move.
@@ -391,7 +420,7 @@ impl Table {
         step: &Value,
         actor: &str,
         moved: Option<&str>,
-        eval: &mut dyn FnMut(&Value) -> Result<i64, String>,
+        eval: super::pick::Eval,
     ) -> Result<Vec<&Token>, String> {
         let text = |key: &str| step[key].as_str().unwrap_or("");
         let off = json!({"off": true});
@@ -521,6 +550,16 @@ pub fn part_name(document: &Value, step: &Value, key: &str) -> String {
     found.unwrap_or_else(|| id.to_string())
 }
 
+/// The regions of a board, as things that a rule can look at one by one.
+pub fn regions(document: &Value, id: &str) -> Vec<Value> {
+    let found = read(document, id).map_or_else(|_| vec![], |board| board.all_regions());
+    let thing = |row: &Region| {
+        let label = or_id(&row.name, &row.id);
+        json!({"id": row.id, "value": row.id, "label": label, "kind": "region", "worth": row.worth})
+    };
+    found.iter().map(thing).collect()
+}
+
 /// What a step's board is called.
 pub fn name(document: &Value, step: &Value) -> String {
     let id = step["board"].as_str().unwrap_or("");
@@ -552,12 +591,32 @@ pub fn shown(view: &Value) -> Option<Value> {
         return None;
     }
     let name = |seat: &str| seat_name(view, seat);
-    let boards = rows(view, "boards").filter_map(|row| {
-        let id = row["id"].as_str()?;
-        let table = Table::new(view, &view["on_boards"], id).ok()?;
-        Some(table.shown(&name))
-    });
-    Some(Value::Array(boards.collect()))
+    let kept = &view["on_boards"];
+    let mut boards = Vec::new();
+    for row in rows(view, "boards") {
+        let id = row["id"].as_str().unwrap_or("");
+        // One for the table, or one for each player who has been given theirs.
+        let own = format!("{id}@");
+        let seats: Vec<&str> = match row["each"] == true {
+            true => (kept.as_object().into_iter().flatten())
+                .filter_map(|(key, _)| key.strip_prefix(&own))
+                .collect(),
+            false => vec![""],
+        };
+        for seat in seats {
+            if let Ok(table) = Table::new(view, kept, id, seat) {
+                let mut shown = table.shown(&name);
+                if !seat.is_empty() {
+                    let called = shown["name"].as_str().unwrap_or("");
+                    shown["name"] = json!(format!("{}: {called}", name(seat)));
+                    shown["id"] = json!(table.key);
+                    shown["owner"] = json!(seat);
+                }
+                boards.push(shown);
+            }
+        }
+    }
+    Some(Value::Array(boards))
 }
 
 /// Why an action that begins with a move can do nothing now. It says nothing
@@ -566,7 +625,7 @@ pub fn stuck(
     view: &Value,
     actor: &str,
     row: &Value,
-    eval: &dyn Fn(&Value) -> Option<i64>,
+    eval: &dyn Fn(&Value) -> Option<Value>,
 ) -> Option<String> {
     let step = rows(row, "steps").find(|step| step["op"] != "set")?;
     if step["op"] != "board" || step["optional"] == true {
@@ -577,7 +636,8 @@ pub fn stuck(
         Some("put" | "take" | "become" | "push" | "jump") => return idle(view, actor, step, eval),
         _ => return None,
     }
-    let table = Table::new(view, &view["on_boards"], step["board"].as_str()?).ok()?;
+    let table = Table::new(view, &view["on_boards"], step["board"].as_str()?, actor).ok()?;
+    let eval = |node: &Value| eval(node).and_then(|value| super::pick::whole(&value).ok());
     let limit = |key: &str| match &step[key] {
         Value::Null => Some(None),
         node => eval(node).map(Some),
@@ -605,9 +665,9 @@ fn idle(
     view: &Value,
     actor: &str,
     step: &Value,
-    eval: &dyn Fn(&Value) -> Option<i64>,
+    eval: &dyn Fn(&Value) -> Option<Value>,
 ) -> Option<String> {
-    let table = Table::new(view, &view["on_boards"], step["board"].as_str()?).ok()?;
+    let table = Table::new(view, &view["on_boards"], step["board"].as_str()?, actor).ok()?;
     let mut number = |node: &Value| eval(node).ok_or_else(String::new);
     let tokens = table.chosen(step, actor, None, &mut number).ok()?;
     if tokens.is_empty() {

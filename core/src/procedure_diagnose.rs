@@ -793,6 +793,11 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                 env.insert(format!("aim.zone.{id}"), "collection".into());
             }
         }
+        for board in rows(document, "boards") {
+            if let Some(id) = board["id"].as_str() {
+                env.insert(format!("regions.{id}"), "collection".into());
+            }
+        }
         for card in rows(document, "cards") {
             if let Some(id) = card
                 .as_str()
@@ -1625,6 +1630,11 @@ fn walk_steps(
                 }
             }
             "board" => {
+                for field in ["from", "to"] {
+                    for (key, node) in crate::boards::pick::named_later(&step[field]) {
+                        value_type(node, env, &format!("{at}.{field}.{key}"), diags);
+                    }
+                }
                 for field in ["points", "spaces", "from", "to"] {
                     for (key, node) in crate::boards::pick::numbers(&step[field]) {
                         let path = format!("{at}.{field}.near.{key}");
@@ -1944,6 +1954,14 @@ fn value_type(
             if value_type(node, env, &path, diags) != "number" {
                 diags.push(diag(&path, "how far is a number"));
             }
+        }
+        for (key, node) in crate::boards::pick::named_later(&what["where"]) {
+            value_type(node, env, &format!("{path}.pieces.where.{key}"), diags);
+        }
+        let looks_at = env.get(crate::selection::ITEM).map(String::as_str);
+        if what["whose"] == crate::boards::pick::EACH && looks_at != Some("seat") {
+            let text = "only a rule that looks at each player can count each one's pieces";
+            diags.push(diag(&format!("{path}.pieces.whose"), text));
         }
         return "number".into();
     }

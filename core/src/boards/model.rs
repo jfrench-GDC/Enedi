@@ -70,6 +70,9 @@ pub struct Board {
     /// The rules that a moving piece sets off.
     #[serde(default)]
     pub happens: Vec<Happening>,
+    /// Every player has one of these to themselves, such as a score sheet.
+    #[serde(default)]
+    pub each: bool,
 }
 
 impl Board {
@@ -89,6 +92,25 @@ impl Board {
                     from: there(&link.from)?,
                     to: there(&link.to)?,
                     ..link.clone()
+                })
+            }));
+        }
+        all
+    }
+
+    /// Every region, with those that the copies repeat under `copy.region`.
+    pub fn all_regions(&self) -> Vec<Region> {
+        let mut all = self.regions.clone();
+        for copy in &self.copies {
+            let there = |place: &String| {
+                let (layout, spot) = place.split_once('/')?;
+                (layout == copy.of).then(|| format!("{}/{spot}", copy.id))
+            };
+            all.extend(self.regions.iter().filter_map(|region| {
+                Some(Region {
+                    id: format!("{}.{}", copy.id, region.id),
+                    places: region.places.iter().map(there).collect::<Option<_>>()?,
+                    ..region.clone()
                 })
             }));
         }
@@ -420,6 +442,9 @@ pub struct Region {
     #[serde(default)]
     pub name: String,
     pub places: Vec<String>,
+    /// What it counts for when a rule adds up regions.
+    #[serde(default)]
+    pub worth: i64,
 }
 
 /// A kind of tile. Its cells, ports and links turn with it.

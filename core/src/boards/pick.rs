@@ -9,6 +9,19 @@ use super::*;
 
 /// Whose pieces a rule means, seen from the character who acts.
 pub const WHOSE: [&str; 4] = ["own", "others", "anyone", "table"];
+/// In a count, the pieces of the character that the rule is looking at.
+pub const EACH: &str = "each";
+
+/// Works out an expression of the book.
+pub type Eval<'a> = &'a mut dyn FnMut(&Value) -> Result<Value, String>;
+
+/// A whole number that an expression gave.
+pub fn whole(value: &Value) -> Result<i64, String> {
+    value
+        .as_i64()
+        .or_else(|| value.as_f64().map(|n| n as i64))
+        .ok_or_else(|| "how far is a number".to_string())
+}
 
 /// Where a piece or a place is. Everything that is said has to hold.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -17,13 +30,18 @@ pub struct Where {
     /// Exactly this place.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<String>,
-    /// A place with this tag.
+    /// A place with this tag. In a book it may be worked out, and a number then
+    /// means the tag that is written the same.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub near: Option<Near>,
+    /// A place whose row, column, region or neighbours hold none of the acting
+    /// character's own pieces yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alone: Option<Alone>,
     /// A place with nothing on it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub empty: bool,
@@ -52,18 +70,42 @@ pub struct Near {
     pub sees: bool,
 }
 
-/// Work out the numbers in a book's `where`, and read it.
-pub fn settle(
-    node: &Value,
-    eval: &mut dyn FnMut(&Value) -> Result<i64, String>,
-) -> Result<Where, String> {
+/// What a place may not share with a piece that is already there.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Alone {
+    pub within: Within,
+    /// Only this kind of piece counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub piece: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Within {
+    Row,
+    Column,
+    Region,
+    /// The places one step away.
+    Next,
+}
+
+/// Work out what a book's `where` leaves to play, and read it.
+pub fn settle(node: &Value, eval: Eval) -> Result<Where, String> {
     let mut node = node.clone();
     if node.is_null() {
         return Ok(Where::default());
     }
     for key in ["least", "most"] {
         if node["near"][key].is_object() {
-            node["near"][key] = json!(eval(&node["near"][key])?);
+            node["near"][key] = json!(whole(&eval(&node["near"][key])?)?);
+        }
+    }
+    for key in ["tag", "region"] {
+        if node[key].is_object() {
+            let found = eval(&node[key])?;
+            let words = found.as_str().map(str::to_string);
+            node[key] = json!(words.unwrap_or_else(|| found.to_string()));
         }
     }
     Where::deserialize(node).map_err(|err| err.to_string())
@@ -78,9 +120,17 @@ pub fn numbers(node: &Value) -> impl Iterator<Item = (&'static str, &Value)> {
     each.filter(|(_, node)| node.is_object())
 }
 
+/// The tag and the region of a book's `where`, when play works them out.
+pub fn named_later(node: &Value) -> impl Iterator<Item = (&'static str, &Value)> {
+    let each = ["tag", "region"]
+        .into_iter()
+        .map(move |key| (key, &node[key]));
+    each.filter(|(_, node)| node.is_object())
+}
+
 /// What is wrong with a `where` in a book, if anything.
 pub fn fault(board: &Board, node: &Value) -> Option<&'static str> {
-    let Ok(said) = settle(node, &mut |_| Ok(0)) else {
+    let Ok(said) = settle(node, &mut |_| Ok(json!(0))) else {
         return Some("say where with the choices of the board page");
     };
     let map = Map::new(board, &Live::default()).ok()?;
@@ -88,30 +138,53 @@ pub fn fault(board: &Board, node: &Value) -> Option<&'static str> {
     if said.at.is_some_and(|at| map.place(&at).is_err()) {
         return Some("choose a place that is on this board");
     }
-    if (said.region).is_some_and(|id| !board.regions.iter().any(|row| row.id == id)) {
+    let known = !node["region"].is_object();
+    if (said.region).is_some_and(|id| known && !board.all_regions().iter().any(|row| row.id == id))
+    {
         return Some("choose a region of this board");
     }
     if (said.near.and_then(|near| near.of)).is_some_and(|of| !stock(&of)) {
         return Some("choose the piece to count from");
     }
+    if let Some(alone) = said.alone {
+        if alone.piece.is_some_and(|of| !stock(&of)) {
+            return Some("choose which piece may not be there yet");
+        }
+        let squares = |row: &Layout| matches!(row.shape, Shape::Squares { .. });
+        let lines = matches!(alone.within, Within::Row | Within::Column);
+        if lines && !board.layouts.iter().all(squares) {
+            return Some("only a board of squares has rows and columns");
+        }
+    }
     None
 }
 
-/// How many pieces a book's `pieces` reading means.
+/// What a book's `pieces` reading comes to. `looked` is the character that the
+/// rule is looking at, whose pieces `each` means.
 pub fn count(
     document: &Value,
     boards: &Value,
     what: &Value,
     actor: &str,
+    looked: Option<&str>,
     moved: Option<&str>,
-    eval: &mut dyn FnMut(&Value) -> Result<i64, String>,
-) -> Result<usize, String> {
+    eval: Eval,
+) -> Result<i64, String> {
     let text = |key: &str| what[key].as_str().unwrap_or("");
-    let table = Table::new(document, boards, text("board"))?;
+    let (actor, whose) = match text("whose") {
+        EACH => (looked.ok_or("There is nobody to look at here")?, "own"),
+        whose => (actor, whose),
+    };
+    let table = Table::new(document, boards, text("board"), actor)?;
     let filter = settle(&what["where"], eval)?;
-    let found = table.picks(text("piece"), text("whose"), &filter, actor, moved);
-    let on = |token: &&&Token| filter.off || token.at.is_some();
-    Ok(found.iter().filter(on).count())
+    let found = table.picks(text("piece"), whose, &filter, actor, moved);
+    let on = |token: &&Token| filter.off || token.at.is_some();
+    let found: Vec<&Token> = found.into_iter().filter(on).collect();
+    let mut joins = Vec::new();
+    for key in ["first", "second"] {
+        joins.push(settle(&what[key], eval)?);
+    }
+    table.measured(what, &found, &joins, actor)
 }
 
 /// What is wrong with a `pieces` reading, if anything.
@@ -126,13 +199,28 @@ pub fn count_fault(document: &Value, what: &Value) -> Option<&'static str> {
     if !piece.is_null() && !board.pieces.iter().any(|row| *piece == row.id.as_str()) {
         return Some("choose a piece of this board");
     }
-    if !WHOSE.contains(&what["whose"].as_str().unwrap_or("own")) {
+    let whose = what["whose"].as_str().unwrap_or("own");
+    if whose != EACH && !WHOSE.contains(&whose) {
         return Some("choose whose pieces these are");
     }
-    let keys = ["board", "piece", "whose", "where"];
+    let measure = what["measure"].as_str().unwrap_or(measure::MEASURES[0]);
+    if !measure::MEASURES.contains(&measure) {
+        return Some("choose what to count");
+    }
+    for key in ["first", "second"] {
+        if measure == "joins" && !what[key].is_object() {
+            return Some("choose the two places that the pieces join");
+        }
+        if let Some(text) = fault(&board, &what[key]) {
+            return Some(text);
+        }
+    }
+    let keys = [
+        "board", "piece", "whose", "where", "measure", "slant", "first", "second",
+    ];
     let mut given = what.as_object().into_iter().flatten();
     if given.any(|(key, _)| !keys.contains(&key.as_str())) {
-        return Some("a count of pieces has a board, a piece, whose and where");
+        return Some("say which pieces to count with the choices of the board page");
     }
     fault(&board, &what["where"])
 }
@@ -140,7 +228,7 @@ pub fn count_fault(document: &Value, what: &Value) -> Option<&'static str> {
 impl Where {
     /// Whether this place of the board is meant. `from` is where the pieces
     /// stand that `near` counts from.
-    pub fn place(&self, table: &Table, place: &str, from: &[Position]) -> bool {
+    pub fn place(&self, table: &Table, place: &str, from: &[Position], actor: &str) -> bool {
         let map = &table.map;
         let Ok(at) = map.place(place) else {
             return false;
@@ -151,14 +239,15 @@ impl Where {
             && self.at.as_ref().is_none_or(|at| at == place)
             && self.tag.as_ref().is_none_or(|tag| spot.tags.contains(tag))
             && self.region.as_ref().is_none_or(in_region)
+            && (self.alone.as_ref()).is_none_or(|alone| table.alone(alone, place, actor))
             && (!self.empty || map.pieces_on(place).is_ok_and(|all| all.is_empty()))
             && (self.near.as_ref()).is_none_or(|near| near.reaches(table, from, place))
     }
 
-    fn piece(&self, table: &Table, token: &Token, from: &[Position]) -> bool {
+    fn piece(&self, table: &Table, token: &Token, from: &[Position], actor: &str) -> bool {
         match &token.at {
             None => self.off,
-            Some(Position::Place(place)) => self.place(table, place, from),
+            Some(Position::Place(place)) => self.place(table, place, from, actor),
             Some(_) => *self == Where::default(),
         }
     }
@@ -256,7 +345,7 @@ impl Table {
                 && owned(token)
                 // A piece is not next to itself.
                 && !(filter.near.is_some() && Some(token.id.as_str()) == moved)
-                && filter.piece(self, token, &from)
+                && filter.piece(self, token, &from, actor)
         };
         self.kept.pieces.iter().filter(meant).collect()
     }
@@ -302,7 +391,7 @@ impl Table {
         let open = |place: &&str| {
             *place != here
                 && self.map.may_stand(&token.id, place)
-                && filter.place(self, place, &from)
+                && filter.place(self, place, &from, actor)
         };
         let places = self.map.places().filter(open);
         places.map(str::to_string).collect()
@@ -315,11 +404,11 @@ impl Table {
         token: &Token,
         actor: &str,
         moved: Option<&str>,
-        eval: &mut dyn FnMut(&Value) -> Result<i64, String>,
+        eval: Eval,
     ) -> Result<Vec<End>, String> {
         match step["do"].as_str() {
             Some("push") => {
-                let spaces = eval(&step["spaces"])?.clamp(0, MAX_PATH as i64) as usize;
+                let spaces = whole(&eval(&step["spaces"])?)?.clamp(0, MAX_PATH as i64) as usize;
                 let from = settle(&step["from"], eval)?;
                 // It goes away from the piece it was found near.
                 let near = from.near.unwrap_or_default();

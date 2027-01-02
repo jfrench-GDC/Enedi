@@ -191,6 +191,7 @@ fn with_copies(board: &Board, problems: &mut Vec<Diagnostic>) -> Whole {
                         id: format!("{}.{}", copy.id, region.id),
                         name: region.name.clone(),
                         places: places.collect::<Option<_>>()?,
+                        worth: region.worth,
                     },
                 ))
             }));

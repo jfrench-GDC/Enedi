@@ -1129,6 +1129,11 @@ impl Words<'_> {
                     _ if source == "foes" => "the foes here".into(),
                     Some(("zone", id)) => self.name("zone", &serde_json::json!(id)),
                     Some(("roll", id)) => format!("the dice of {}", spaced(id)),
+                    Some(("regions", id)) => {
+                        let doc = &self.mechanics["procedures"];
+                        let board = serde_json::json!({ "board": id });
+                        format!("the regions of {}", crate::boards::play::name(doc, &board))
+                    }
                     Some((_, id)) => spaced(id),
                     None => spaced(source),
                 })

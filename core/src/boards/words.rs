@@ -1,7 +1,7 @@
 //! What a board step does, and which pieces a rule counts, in a sentence.
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::play::{name, part_name, place_name};
 use super::Board;
@@ -18,6 +18,7 @@ fn pieces(doc: &Value, node: &Value, many: bool) -> String {
     let whose = match text(node, "whose") {
         "others" => "another player's",
         "anyone" => "anybody's",
+        super::pick::EACH => "each one's",
         "table" => "the shared",
         _ => "their own",
     };
@@ -51,10 +52,31 @@ fn place(doc: &Value, node: &Value, key: &str, says: Says) -> String {
     }
     if let Some(tag) = held["tag"].as_str() {
         parts.push(format!("on a place marked {tag}"));
+    } else if held["tag"].is_object() {
+        parts.push(format!("on a place marked with {}", says(&held["tag"])));
     }
     if let Some(id) = held["region"].as_str() {
         let row = board.regions.iter().find(|row| row.id == id);
         parts.push(format!("in {}", called(row.map(|row| &*row.name), id)));
+    } else if held["region"].is_object() {
+        parts.push(format!("in the region {}", says(&held["region"])));
+    }
+    let alone = match text(&held["alone"], "within") {
+        "row" => "not in a row",
+        "column" => "not in a column",
+        "region" => "not in a region",
+        "next" => "not side by side",
+        _ => "",
+    };
+    if !alone.is_empty() {
+        let what = match text(&held["alone"], "piece") {
+            "" => "another piece of their own".to_string(),
+            id => {
+                let row = board.pieces.iter().find(|row| row.id == id);
+                format!("their own {}", called(row.map(|row| &*row.name), id))
+            }
+        };
+        parts.push(format!("{alone} with {what}"));
     }
     let near = &held["near"];
     if near.is_object() {
@@ -172,13 +194,35 @@ pub fn count(doc: &Value, what: &Value, says: Says) -> String {
         true => String::new(),
         false => format!(" on {}", name(doc, what)),
     };
-    format!("the number of {}{on}{place}", pieces(doc, what, true))
+    let pieces = format!("{}{on}{place}", pieces(doc, what, true));
+    let end = |key: &str| {
+        self::place(
+            doc,
+            &json!({"board": what["board"], key: what[key]}),
+            key,
+            says,
+        )
+    };
+    match text(what, "measure") {
+        "places" => format!("the number of places with {pieces}"),
+        "group" => format!("the size of the largest group of {pieces}"),
+        "groups" => format!("the number of groups of {pieces}"),
+        "line" => format!("the length of the longest line of {pieces}"),
+        "regions" => format!("the number of regions with {pieces}"),
+        "full" => format!("the worth of the regions filled by {pieces}"),
+        "enclosed" => format!("the number of empty places shut in by {pieces}"),
+        "joins" => format!(
+            "whether {pieces} join a place{} with one{}",
+            end("first"),
+            end("second")
+        ),
+        _ => format!("the number of {pieces}"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn a_step_says_which_pieces_where_and_what_becomes_of_them() {

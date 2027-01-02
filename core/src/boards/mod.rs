@@ -16,6 +16,7 @@
 //! seat must first take out what that seat may not know.
 
 mod map;
+pub mod measure;
 mod measured;
 mod model;
 pub mod pick;

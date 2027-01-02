@@ -617,7 +617,7 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     if nothing_to_pick(view, actor, row) {
         return Ok("You have nothing to choose here".into());
     }
-    let number = |node: &Value| i64_of(&eval(view, actor, row, node).ok()?);
+    let number = |node: &Value| eval(view, actor, row, node).ok();
     if let Some(reason) = crate::boards::play::stuck(view, actor, row, &number) {
         return Ok(reason);
     }
@@ -1481,12 +1481,9 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
         return Ok(json!(known_fact(view, text(map.get("fact")).as_str())));
     }
     if let Some(what) = map.get("pieces") {
-        let mut number = |node: &Value| {
-            let value = eval(view, actor, row, node)?;
-            i64_of(&value).ok_or_else(|| "how far is a number".to_string())
-        };
+        let mut eval = |node: &Value| eval(view, actor, row, node);
         let boards = &view["on_boards"];
-        let count = crate::boards::pick::count(view, boards, what, actor, None, &mut number)?;
+        let count = crate::boards::pick::count(view, boards, what, actor, None, None, &mut eval)?;
         return Ok(json!(count));
     }
     Err("unsupported offer expression".into())

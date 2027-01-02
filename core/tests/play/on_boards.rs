@@ -44,7 +44,7 @@ fn crossing(actions: Value, board: Value) -> Value {
         actions,
         json!({
             "resources": [resource("coin", 2, 9, "personal", json!({})),
-                resource("tally", 0, 99, "personal", json!({}))],
+                resource("tally", 0, 99, "personal", json!({"other_write": true}))],
             "boards": [board],
         }),
     )
@@ -656,4 +656,183 @@ fn a_move_says_it_was_made_and_a_shared_piece_is_nobodys_own() {
     table.play("walk", "ada", json!({}));
     table.answer("B1 \u{b7} 1 movement", "ada");
     assert_eq!(table.balance("tally", "ada"), 4);
+}
+
+fn put(more: Value) -> Value {
+    let step = json!({"op": "board", "do": "put", "board": "map", "piece": "token", "as": "put"});
+    merged(step, more)
+}
+
+fn pieces(more: Value) -> Value {
+    json!({"pieces": merged(json!({"board": "map", "whose": "own"}), more)})
+}
+
+/// Four by three squares, three regions of four, and plenty of tokens each.
+fn lands() -> Value {
+    let column = |n: u32| json!([format!("f/{n},1"), format!("f/{n},2"), format!("f/{n},3")]);
+    json!({
+        "id": "map", "name": "The lands",
+        "layouts": [{"id": "f", "shape": {"kind": "squares", "columns": 4, "rows": 3}}],
+        "regions": [
+            {"id": "west", "name": "The west", "worth": 2, "places": column(1)},
+            {"id": "middle", "worth": 3, "places": column(2)},
+            {"id": "east", "worth": 5, "places": column(4)},
+        ],
+        "pieces": [{"id": "token", "name": "Token", "each": 12, "blocks": "nothing"}],
+    })
+}
+
+/// Everyone counts what their own pieces make.
+fn measure(what: Value) -> Value {
+    let set = json!({"op": "adjust", "resource": "tally", "amount": pieces(what)});
+    action("measure", json!([set]), json!({}))
+}
+
+fn placed(table: &Project, seat: &str, places: &[&str]) {
+    for place in places {
+        table.play("place", seat, json!({}));
+        table.answer(place, seat);
+    }
+}
+
+#[test]
+fn most_pieces_in_a_region_scores_it_and_a_tie_scores_nobody() {
+    let score = json!([
+        {"op": "gather", "from": "regions.map", "as": "areas"},
+        {"op": "repeat", "over": ref_to("areas"), "as": "area", "max": 20, "steps": [
+            {"op": "gather", "from": "everyone", "as": "first", "order": "highest",
+                "by": pieces(json!({"whose": "each", "where": {"region": ref_to("area")}})),
+                "where": {"calc": "gt", "of": [
+                    pieces(json!({"whose": "each", "where": {"region": ref_to("area")}})), lit(0)]},
+                "take": lit(1), "ties": "none"},
+            adjust("tally", 1, json!({"target": {"picked": "first"}})),
+        ]},
+    ]);
+    let book = crossing(
+        json!([
+            action("place", json!([put(json!({}))]), json!({})),
+            action("score", score, json!({}))
+        ]),
+        lands(),
+    );
+    let table = two_seats(&book);
+    placed(&table, "ada", &["A1", "A2", "B1"]);
+    placed(&table, "bo", &["A3", "B2", "D1"]);
+    table.play("score", "ada", json!({}));
+    // Ada holds the west, the middle is a tie, and Bo holds the east.
+    assert_eq!(table.balance("tally", "ada"), 1);
+    assert_eq!(table.balance("tally", "bo"), 1);
+}
+
+#[test]
+fn a_rule_reads_what_pieces_make_together() {
+    for (what, ada) in [
+        (json!({"measure": "line"}), 3),
+        (json!({"measure": "line", "slant": true}), 3),
+        (json!({"measure": "group"}), 4),
+        (json!({"measure": "groups"}), 2),
+        (json!({"measure": "places"}), 5),
+        (json!({"measure": "regions"}), 3),
+        (json!({"measure": "full"}), 2),
+        (
+            json!({"measure": "joins", "first": {"region": "west"}, "second": {"region": "middle"}}),
+            1,
+        ),
+        (
+            json!({"measure": "joins", "first": {"region": "west"}, "second": {"region": "east"}}),
+            0,
+        ),
+    ] {
+        let book = crossing(
+            json!([
+                action("place", json!([put(json!({}))]), json!({})),
+                measure(what.clone())
+            ]),
+            lands(),
+        );
+        let table = two_seats(&book);
+        placed(&table, "ada", &["A1", "A2", "A3", "B3", "D1"]);
+        placed(&table, "bo", &["C1"]);
+        table.play("measure", "ada", json!({}));
+        assert_eq!(table.balance("tally", "ada"), ada, "{what}");
+    }
+}
+
+#[test]
+fn pieces_shut_in_what_they_surround() {
+    let mut board = lands();
+    board["layouts"][0]["shape"]["rows"] = json!(3);
+    let book = crossing(
+        json!([
+            action("place", json!([put(json!({}))]), json!({})),
+            measure(json!({"measure": "enclosed"}))
+        ]),
+        board,
+    );
+    let table = two_seats(&book);
+    placed(&table, "ada", &["B1", "A2", "B3"]);
+    table.play("measure", "ada", json!({}));
+    assert_eq!(table.balance("tally", "ada"), 0);
+    placed(&table, "ada", &["C2"]);
+    table.play("measure", "ada", json!({}));
+    assert_eq!(table.balance("tally", "ada"), 1);
+}
+
+/// Each player marks a sheet of their own. A number may stand once in a row, and
+/// goes only where the sheet asks for what was rolled.
+#[test]
+fn every_player_marks_a_sheet_of_their_own() {
+    let mut sheet = lands();
+    sheet["each"] = json!(true);
+    sheet["layouts"][0]["spots"] = json!([
+        {"id": "1,1", "tags": ["6"]}, {"id": "2,1", "tags": ["6"]}, {"id": "3,2", "tags": ["6"]},
+        {"id": "4,3", "tags": ["5"]},
+    ]);
+    let mark = put(json!({"to": {"tag": ref_to("resource.coin"), "empty": true,
+        "alone": {"within": "row"}}}));
+    let mut book = crossing(
+        json!([
+            action("mark", json!([mark]), json!({})),
+            measure(json!({"measure": "pieces"}))
+        ]),
+        sheet,
+    );
+    book["procedures"]["resources"][0]["initial"] = json!(6);
+    let table = two_seats(&book);
+    table.play("mark", "ada", json!({}));
+    let open = |seat: &str| -> Vec<String> {
+        let answers = table.answers(seat);
+        answers.as_object().unwrap().keys().cloned().collect()
+    };
+    assert_eq!(open("ada"), ["A1", "B1", "C2"]);
+    let on = table.state()["pause"]["board"].clone();
+    assert_eq!(on, "map@ada");
+    table.answer("A1", "ada");
+    // The other six of that row is gone for Ada, and still open to Bo.
+    table.play("mark", "bo", json!({}));
+    assert_eq!(open("bo"), ["A1", "B1", "C2"]);
+    table.answer("B1", "bo");
+    let boards = table.view("bo")["boards"].clone();
+    let named: Vec<&str> = boards.rows().iter().map(|row| row["name"].s()).collect();
+    assert_eq!(named, ["Ada: The lands", "Bo: The lands"]);
+    table.play("mark", "ada", json!({}));
+    table.play("measure", "ada", json!({}));
+    assert_eq!(table.balance("tally", "ada"), 2);
+    table.play("measure", "bo", json!({}));
+    assert_eq!(table.balance("tally", "bo"), 1);
+    table.refuse("mark", "ada", json!({}));
+}
+
+#[test]
+fn a_count_that_cannot_work_is_named() {
+    for (what, text) in [
+        (json!({"whose": "each"}), "looks at each player"),
+        (json!({"measure": "charm"}), "choose what to count"),
+        (json!({"measure": "joins"}), "two places"),
+        (json!({"where": {"region": "sky"}}), "region"),
+    ] {
+        let book = crossing(json!([measure(what.clone())]), lands());
+        let refused = refused_publication(&book).to_string();
+        assert!(refused.contains(text), "{what}: {refused}");
+    }
 }

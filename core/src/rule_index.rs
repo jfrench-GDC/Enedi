@@ -1027,6 +1027,7 @@ impl Reader {
             "value" => self.to(from, how, &["values", "rules"], id, path),
             "zone" => self.to(from, how, &["zones"], id, path),
             "card" => self.to(from, how, &["cards"], id, path),
+            "regions" => self.to(from, how, &["boards"], id, path),
             _ => {}
         }
     }

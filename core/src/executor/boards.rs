@@ -12,7 +12,8 @@ use crate::boards::{Mover, Position, Step, When};
 impl Runner {
     fn table(&mut self, step: &Value) -> Result<Table, String> {
         let id = step["board"].as_str().unwrap_or("");
-        if !self.boards[id].is_object() {
+        let own = format!("{id}@{}", json_str(&self.top().map["actor"]));
+        if !self.boards[id].is_object() && !self.boards[&own].is_object() {
             // A rule tried on its own has nobody at the table but whoever acts.
             let seats = match self.seats.is_empty() {
                 true => vec![json_str(&self.top().map["actor"])],
@@ -20,11 +21,12 @@ impl Runner {
             };
             self.boards = play::deal(&self.doc, &self.boards, &seats);
         }
-        Table::new(&self.doc, &self.boards, id)
+        let actor = json_str(&self.top().map["actor"]);
+        Table::new(&self.doc, &self.boards, id, &actor)
     }
 
     fn keep_board(&mut self, table: &Table) {
-        self.boards[&table.board.id] = json!(table.kept);
+        self.boards[&table.key] = json!(table.kept);
     }
 
     pub(super) fn op_board(&mut self, step: &Value) -> Result<&'static str, String> {
@@ -309,7 +311,13 @@ impl Runner {
             asked["prompt"] = json!(ask);
         }
         self.pause_choice(&asked, key);
-        self.pause["board"] = step["board"].clone();
+        let boards = self.doc["boards"].as_array().into_iter().flatten();
+        let own = { boards }.any(|row| row["id"] == step["board"] && row["each"] == true);
+        let actor = json_str(&self.top().map["actor"]);
+        self.pause["board"] = match own {
+            true => json!(format!("{}@{actor}", json_str(&step["board"]))),
+            false => step["board"].clone(),
+        };
         "wait"
     }
 
@@ -358,13 +366,16 @@ impl Runner {
     }
 
     /// How many pieces a rule means, for a number in it.
-    pub(super) fn count_pieces(&mut self, what: &Value) -> Result<usize, String> {
+    pub(super) fn count_pieces(&mut self, what: &Value) -> Result<i64, String> {
         self.table(what)?;
         let actor = json_str(&self.top().map["actor"]);
         let moved = self.moved_piece();
         let (doc, boards) = (self.doc.clone(), self.boards.clone());
-        let mut eval = |node: &Value| Ok(int_or_zero(&self.eval(node)?));
-        pick::count(&doc, &boards, what, &actor, moved.as_deref(), &mut eval)
+        let looked = self.item.last().filter(|row| row["kind"] == "seat");
+        let looked = looked.map(|row| json_str(&row["value"]));
+        let (looked, moved) = (looked.as_deref(), moved.as_deref());
+        let mut eval = |node: &Value| self.eval(node);
+        pick::count(&doc, &boards, what, &actor, looked, moved, &mut eval)
     }
 
     /// Keep whose pieces a step was about, as answers that later steps can read.
@@ -387,7 +398,7 @@ impl Runner {
         let actor = json_str(&self.top().map["actor"]);
         let moved = self.moved_piece();
         let moved = moved.as_deref();
-        let mut eval = |node: &Value| Ok(int_or_zero(&self.eval(node)?));
+        let mut eval = |node: &Value| self.eval(node);
         let found = table.chosen(step, &actor, moved, &mut eval)?;
         let found: Vec<Token> = found.into_iter().cloned().collect();
         let puts = !matches!(step["do"].as_str(), Some("take" | "become"));
@@ -406,7 +417,7 @@ impl Runner {
         }
         let found = going;
         let wanted = match step["do"] == "push" {
-            true => Some(eval(&step["spaces"])?.max(0) as usize),
+            true => Some(int_or_zero(&eval(&step["spaces"])?).max(0) as usize),
             false => None,
         };
         if found.is_empty() {

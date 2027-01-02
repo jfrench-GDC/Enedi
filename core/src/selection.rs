@@ -79,6 +79,7 @@ pub fn kind_of(source: &str, known: &BTreeMap<String, String>) -> Option<String>
             .is_some_and(|kind| kind.starts_with("roll"))
             .then(|| "die".into()),
         "list" => known.get(&ledger(name)).cloned(),
+        "regions" => known.contains_key(source).then(|| "region".into()),
         _ => None,
     }
 }
@@ -94,6 +95,7 @@ pub fn field_type(kind: &str, field: &str) -> Option<&'static str> {
         "seat" => field.starts_with("resource.") || field.starts_with("track."),
         "card" => field.starts_with("icon."),
         "die" => matches!(field, "face" | "sides") || field.starts_with("symbol."),
+        "region" => field == "worth",
         _ => false,
     };
     found.then_some("number")

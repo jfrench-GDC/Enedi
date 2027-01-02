@@ -102,6 +102,7 @@ impl Runner {
                     .collect())
             }
             "roll" => self.thrown_dice(name),
+            "regions" => Ok(crate::boards::play::regions(&self.doc, name)),
             "list" => {
                 let held = &self.top().map["locals"][selection::ledger(name)];
                 Ok(selection::rows(held, &Value::Null)
