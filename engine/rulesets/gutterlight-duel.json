@@ -1,0 +1,1185 @@
+{
+  "id": "gutterlight-duel",
+  "name": "Gutterlight Duel",
+  "family": "blank",
+  "sheet": "written",
+  "notes": "A dice duel for two or more. An example of answers, counted actions, a spinner and dice thrown again.",
+  "voice": "",
+  "pool": false,
+  "hands": false,
+  "improvised": false,
+  "reactions": false,
+  "sanity": true,
+  "conditions": true,
+  "attributes": [
+    "STR",
+    "DEX",
+    "WIS",
+    "INT",
+    "CHA"
+  ],
+  "labels": {},
+  "wait": {
+    "idle": "The moment holds.",
+    "scene": "You hold still.",
+    "look": "You look around, inspecting everything in sight.",
+    "move": "You move on.",
+    "talk": "You speak, waiting on an answer.",
+    "take": "You reach for it.",
+    "examine": "You lean closer, reading what remains.",
+    "strike": "You wind up for the blow.",
+    "equip": "You settle the grip.",
+    "stow": "You stow it from hand.",
+    "cure": "You steady yourself.",
+    "resolve": "You take the blow.",
+    "use": "You set yourself to it.",
+    "react": "You answer the blow.",
+    "improvise": "You force the moment.",
+    "steal": "Quick hands.",
+    "listen": "You wait, listening."
+  },
+  "rules": {},
+  "rail": {
+    "play": "Play",
+    "you": "You",
+    "pack": "Pack",
+    "journal": "Journal",
+    "hands": null
+  },
+  "journal": [
+    "scenario",
+    "locations",
+    "evidence",
+    "enemies",
+    "gear",
+    "help"
+  ],
+  "book": {
+    "play": [
+      {
+        "id": "play-idea",
+        "kind": "rule",
+        "title": "The duel",
+        "text": "You are a street performer who fights with light. Everyone starts with 20 glow and 1 spark. When a light goes out, the duel is over and whoever still shines has won."
+      },
+      {
+        "id": "play-turn",
+        "kind": "rule",
+        "title": "Your turn",
+        "text": "On your turn you may throw the lanterns once, reach for the light once and mend your lantern once. The lamplighter's wheel turns for you once a round. End your turn when you are done."
+      },
+      {
+        "id": "play-throw",
+        "kind": "rule",
+        "title": "Throwing the lanterns",
+        "text": "Roll five dice. Twice, you may pick any of them to throw again. The largest set of matching faces makes the pattern. A pair is a flicker for 2, three are a flare for 5, four are a blaze for 8 and five are a bonfire for 12. Nothing matching is only smoke, and the smoke leaves you a spark."
+      },
+      {
+        "id": "play-answer",
+        "kind": "rule",
+        "title": "Answers",
+        "text": "Light takes its time. The player it is coming for may draw the shade for 1 spark and stop 4 of it, or hold up a mirror for 3 sparks and send it back. Anyone may snuff out somebody else's answer for 2 sparks."
+      },
+      {
+        "id": "play-wheel",
+        "kind": "rule",
+        "title": "The wheel",
+        "text": "The wheel costs 1 spark. Coal gives 2 sparks, oil gives 2 glow and the moth eats 1 glow. Each spark you still hold makes the comet wider, and the comet gives 3 glow and 2 sparks."
+      },
+      {
+        "id": "play-last",
+        "kind": "rule",
+        "title": "Last light",
+        "text": "With 6 glow or less, every pattern you throw burns 2 hotter."
+      },
+      {
+        "id": "play-bow",
+        "kind": "rule",
+        "title": "Taking a bow",
+        "text": "Do three different things in one turn and you may take a bow for 2 sparks."
+      }
+    ],
+    "run": [
+      {
+        "id": "run-table",
+        "kind": "rule",
+        "title": "Setting the table",
+        "text": "Give each player one performer. Two is a duel. With three or more, pick who each throw is aimed at. The game needs no GM rulings, so the GM sets the scene and tells what the light does to it."
+      },
+      {
+        "id": "run-change",
+        "kind": "rule",
+        "title": "Making it yours",
+        "text": "Every number is on the Engine and Engine values pages. Change what a pattern is worth in Throw the lanterns, what an answer costs on its Automation tab, and how wide each part of the wheel is in its first step."
+      },
+      {
+        "id": "run-learn",
+        "kind": "rule",
+        "title": "What to look at",
+        "text": "Throw the lanterns shows dice a player picks and throws again. Draw the shade shows an answer. Last light is a value that changes by itself. Mend your lantern offers only what you can pay for, and Take a bow counts what was done this turn."
+      }
+    ]
+  },
+  "layout": {
+    "player": {
+      "play": [
+        "scene",
+        "seen",
+        "actions",
+        "authored_resources",
+        "authored_actions"
+      ],
+      "hero": [
+        "sheet",
+        "conditions"
+      ],
+      "pack": [
+        "pack"
+      ],
+      "journal": [
+        "journal"
+      ],
+      "hands": [],
+      "off": [
+        "portrait",
+        "character_name"
+      ]
+    },
+    "gm": {
+      "scene": [
+        "narration",
+        "advance"
+      ],
+      "table": [
+        "sheet",
+        "readouts",
+        "combatants"
+      ],
+      "off": [
+        "portrait",
+        "character_name",
+        "authored_resources"
+      ]
+    }
+  },
+  "creation": {
+    "version": 1,
+    "title": "Character",
+    "summary": "A performer in words: who they are, what their light looks like, why they duel.",
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Character",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your character.",
+            "placeholder": "Your character's name"
+          },
+          {
+            "key": "concept",
+            "label": "Concept",
+            "type": "text",
+            "placeholder": "Who they are in a line"
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext",
+            "placeholder": "Where they come from and why they are here"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "traits",
+        "title": "Traits",
+        "kind": "list",
+        "key": "traits",
+        "min": 1,
+        "max": 6
+      },
+      {
+        "id": "drives",
+        "title": "Drives",
+        "kind": "list",
+        "key": "drives",
+        "min": 0,
+        "max": 3
+      },
+      {
+        "id": "gear",
+        "title": "Gear",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 12
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "gutterlight-duel-1",
+    "resources": [
+      {
+        "id": "glow",
+        "label": "Glow",
+        "min": 0,
+        "max": 20,
+        "initial": 20,
+        "owner": "personal",
+        "other_write": true
+      },
+      {
+        "id": "spark",
+        "label": "Sparks",
+        "min": 0,
+        "max": 9,
+        "initial": 1,
+        "owner": "personal"
+      }
+    ],
+    "derived": [
+      {
+        "id": "last_light",
+        "label": "Last light",
+        "base": {
+          "lit": 0
+        },
+        "shown": true
+      }
+    ],
+    "modifiers": [
+      {
+        "id": "cornered",
+        "label": "Cornered",
+        "on": "last_light",
+        "when": {
+          "calc": "lte",
+          "of": [
+            {
+              "ref": "resource.glow"
+            },
+            {
+              "lit": 6
+            }
+          ]
+        },
+        "do": "add",
+        "by": {
+          "lit": 2
+        }
+      }
+    ],
+    "turns": {
+      "phases": [
+        {
+          "id": "stage",
+          "label": "On stage",
+          "who": "each"
+        }
+      ]
+    },
+    "procedures": [
+      {
+        "id": "throw",
+        "label": "Throw the lanterns",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "steps": [
+          {
+            "op": "roll",
+            "as": "hand",
+            "label": "The hand",
+            "count": {
+              "lit": 5
+            },
+            "sides": 6
+          },
+          {
+            "op": "repeat",
+            "max": 2,
+            "steps": [
+              {
+                "op": "select",
+                "as": "loose",
+                "label": "Lanterns to throw again",
+                "prompt": "Which lanterns do you throw again? Pick none to keep them all.",
+                "from": "roll.hand",
+                "least": {
+                  "lit": 0
+                },
+                "most": {
+                  "lit": 5
+                }
+              },
+              {
+                "op": "reroll",
+                "roll": "hand",
+                "sides": 6,
+                "picked": "loose"
+              }
+            ]
+          },
+          {
+            "op": "grade",
+            "as": "pattern",
+            "label": "The pattern",
+            "value": {
+              "read": "hand",
+              "reading": "width"
+            },
+            "bands": [
+              {
+                "id": "bonfire",
+                "label": "Bonfire",
+                "from": {
+                  "lit": 5
+                }
+              },
+              {
+                "id": "blaze",
+                "label": "Blaze",
+                "from": {
+                  "lit": 4
+                }
+              },
+              {
+                "id": "flare",
+                "label": "Flare",
+                "from": {
+                  "lit": 3
+                }
+              },
+              {
+                "id": "flicker",
+                "label": "Flicker",
+                "from": {
+                  "lit": 2
+                }
+              },
+              {
+                "id": "smoke",
+                "label": "Smoke"
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "heat",
+            "type": "number",
+            "label": "Heat",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "graded": "pattern",
+              "is": "bonfire"
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "heat",
+                "type": "number",
+                "label": "Heat",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "lit": 12
+                    },
+                    {
+                      "ref": "derived.last_light"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "graded": "pattern",
+              "is": "blaze"
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "heat",
+                "type": "number",
+                "label": "Heat",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "lit": 8
+                    },
+                    {
+                      "ref": "derived.last_light"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "graded": "pattern",
+              "is": "flare"
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "heat",
+                "type": "number",
+                "label": "Heat",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "lit": 5
+                    },
+                    {
+                      "ref": "derived.last_light"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "graded": "pattern",
+              "is": "flicker"
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "heat",
+                "type": "number",
+                "label": "Heat",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "lit": 2
+                    },
+                    {
+                      "ref": "derived.last_light"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "heat"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "respond",
+                "as": "hit",
+                "event": "blow",
+                "label": "A blow of light",
+                "amount": {
+                  "ref": "heat"
+                },
+                "target": "other",
+                "prompt": "Light is coming for you. Do you answer it?"
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "hit"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "glow",
+                    "amount": {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "ref": "hit"
+                        }
+                      ]
+                    },
+                    "target": {
+                      "event": "hit"
+                    }
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "any": [
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "aim.resource.glow"
+                            },
+                            {
+                              "lit": 0
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "resource.glow"
+                            },
+                            {
+                              "lit": 0
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "end",
+                        "outcome": "A light goes out"
+                      }
+                    ],
+                    "else": []
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": [
+              {
+                "op": "adjust",
+                "resource": "spark",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ]
+          }
+        ],
+        "available": {
+          "calc": "lt",
+          "of": [
+            {
+              "done": [
+                "throw"
+              ],
+              "since": "turn"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "group": "The duel"
+      },
+      {
+        "id": "reach",
+        "label": "Reach for the light",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "steps": [
+          {
+            "op": "choice",
+            "as": "bold",
+            "type": "boolean",
+            "prompt": "How do you reach for it?",
+            "options": [
+              {
+                "id": "steady",
+                "label": "Steadily",
+                "value": false
+              },
+              {
+                "id": "bold",
+                "label": "Boldly",
+                "value": true
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "grasp",
+            "label": "Grasp",
+            "count": {
+              "lit": 1
+            },
+            "sides": 6
+          },
+          {
+            "op": "grade",
+            "as": "caught",
+            "label": "What was caught",
+            "value": {
+              "read": "grasp",
+              "reading": "sum"
+            },
+            "bands": [
+              {
+                "id": "plenty",
+                "label": "Plenty",
+                "from": {
+                  "lit": 5
+                },
+                "when": {
+                  "ref": "bold"
+                }
+              },
+              {
+                "id": "some",
+                "label": "Some",
+                "from": {
+                  "lit": 3
+                },
+                "when": {
+                  "not": {
+                    "ref": "bold"
+                  }
+                }
+              },
+              {
+                "id": "nothing",
+                "label": "Nothing"
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "not": {
+                "graded": "caught",
+                "is": "nothing"
+              }
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "graded": "caught",
+              "is": "plenty"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "spark",
+                "amount": {
+                  "lit": 3
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "graded": "caught",
+              "is": "some"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "spark",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          }
+        ],
+        "available": {
+          "calc": "lt",
+          "of": [
+            {
+              "done": [
+                "reach"
+              ],
+              "since": "turn"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "group": "Gather"
+      },
+      {
+        "id": "wheel",
+        "label": "Turn the lamplighter's wheel",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [],
+        "steps": [
+          {
+            "op": "spin",
+            "as": "wheel",
+            "label": "The wheel",
+            "parts": [
+              {
+                "id": "coal",
+                "label": "Hot coal",
+                "width": {
+                  "lit": 3
+                }
+              },
+              {
+                "id": "oil",
+                "label": "Fresh oil",
+                "width": {
+                  "lit": 3
+                }
+              },
+              {
+                "id": "moth",
+                "label": "A hungry moth",
+                "width": {
+                  "lit": 2
+                }
+              },
+              {
+                "id": "comet",
+                "label": "A comet",
+                "width": {
+                  "ref": "resource.spark"
+                }
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "graded": "wheel",
+              "is": "coal"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "spark",
+                "amount": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "graded": "wheel",
+              "is": "oil"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "glow",
+                "amount": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "graded": "wheel",
+              "is": "moth"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "glow",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "graded": "wheel",
+              "is": "comet"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "glow",
+                "amount": {
+                  "lit": 3
+                }
+              },
+              {
+                "op": "adjust",
+                "resource": "spark",
+                "amount": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.glow"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "end",
+                "outcome": "A light goes out"
+              }
+            ],
+            "else": []
+          }
+        ],
+        "cost": [
+          {
+            "resource": "spark",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "calc": "lt",
+          "of": [
+            {
+              "done": [
+                "wheel"
+              ],
+              "since": "round"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "group": "Gather"
+      },
+      {
+        "id": "mend",
+        "label": "Mend your lantern",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [],
+        "steps": [
+          {
+            "op": "choice",
+            "as": "care",
+            "type": "number",
+            "prompt": "How much do you mend?",
+            "options": [
+              {
+                "id": "patch",
+                "label": "A patch: 2 glow for 1 spark",
+                "value": 1
+              },
+              {
+                "id": "pane",
+                "label": "A new pane: 4 glow for 2 sparks",
+                "value": 2
+              },
+              {
+                "id": "frame",
+                "label": "The whole frame: 6 glow for 3 sparks",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "op": "pay",
+            "as": "paid",
+            "prompt": "Pay for the work",
+            "ways": [
+              {
+                "id": "sparks",
+                "label": "In sparks",
+                "costs": [
+                  {
+                    "resource": "spark",
+                    "amount": {
+                      "ref": "care"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "adjust",
+            "resource": "glow",
+            "amount": {
+              "calc": "mul",
+              "of": [
+                {
+                  "ref": "care"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          }
+        ],
+        "whole": true,
+        "available": {
+          "all": [
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "done": [
+                    "mend"
+                  ],
+                  "since": "turn"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.glow"
+                },
+                {
+                  "lit": 20
+                }
+              ]
+            }
+          ]
+        },
+        "group": "Gather"
+      },
+      {
+        "id": "flourish",
+        "label": "Take a bow",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [],
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "spark",
+            "amount": {
+              "lit": 2
+            }
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "done": [
+                    "flourish"
+                  ],
+                  "since": "turn"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "done": [
+                    "throw",
+                    "reach",
+                    "wheel",
+                    "mend"
+                  ],
+                  "since": "turn",
+                  "distinct": true
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            }
+          ]
+        },
+        "group": "Gather"
+      },
+      {
+        "id": "shade",
+        "label": "Draw the shade: stop 4",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [],
+        "steps": [
+          {
+            "op": "affect",
+            "do": "prevent",
+            "amount": {
+              "lit": 4
+            }
+          }
+        ],
+        "cost": [
+          {
+            "resource": "spark",
+            "amount": 1
+          }
+        ],
+        "group": "Answers",
+        "responds": {
+          "to": [
+            "blow"
+          ]
+        },
+        "available": {
+          "event": "",
+          "what": "at_me"
+        }
+      },
+      {
+        "id": "mirror",
+        "label": "Hold up a mirror: send it back",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [],
+        "steps": [
+          {
+            "op": "affect",
+            "do": "redirect",
+            "to": "by"
+          }
+        ],
+        "cost": [
+          {
+            "resource": "spark",
+            "amount": 3
+          }
+        ],
+        "group": "Answers",
+        "responds": {
+          "to": [
+            "blow"
+          ]
+        },
+        "available": {
+          "event": "",
+          "what": "at_me"
+        }
+      },
+      {
+        "id": "snuff",
+        "label": "Snuff out their answer",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [],
+        "steps": [
+          {
+            "op": "affect",
+            "do": "counter"
+          }
+        ],
+        "cost": [
+          {
+            "resource": "spark",
+            "amount": 2
+          }
+        ],
+        "group": "Answers",
+        "responds": {
+          "to": [
+            "response"
+          ],
+          "priority": 1
+        },
+        "available": {
+          "not": {
+            "event": "",
+            "what": "by_me"
+          }
+        }
+      }
+    ]
+  }
+}

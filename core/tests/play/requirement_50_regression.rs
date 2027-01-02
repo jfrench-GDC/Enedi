@@ -355,12 +355,13 @@ const SHIPPED: [(&str, [&str; 2]); 22] = [
         ],
     ),
 ];
-/// One tries against the rulebook's own number, and two spend cards or points instead.
-const NO_CHOICE: [&str; 4] = [
+/// Two try against the rulebook's own number, and two spend cards or points instead.
+const NO_CHOICE: [&str; 5] = [
     "ember-lite",
     "ash-ledger",
     "lamplighters",
     "lantern-struggle",
+    "gutterlight-duel",
 ];
 
 /// The questions, where a book does not ask how hard it is.

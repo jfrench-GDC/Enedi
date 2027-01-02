@@ -80,7 +80,7 @@ Studio's Engine page draws a control for each step and field that `procedure_dia
 
 | Route | Books |
 |---|---|
-| procedures | amber, ash-ledger, brp, coc7, contextbound, d20, dicebound, ember-lite, fate, fifth, fitd, fourth, gumshoe, gurps, icrpg, lamplighters, lantern-struggle, ore, osr, quorum, relay-compact, storyteller, tiny, vampire-masquerade, world-of-darkness, year-zero |
+| procedures | amber, ash-ledger, brp, coc7, contextbound, d20, dicebound, ember-lite, fate, fifth, fitd, fourth, gumshoe, gurps, gutterlight-duel, icrpg, lamplighters, lantern-struggle, ore, osr, quorum, relay-compact, storyteller, tiny, vampire-masquerade, world-of-darkness, year-zero |
 | book_only | deathtodice, ui-smoke-rites. Neither holds a procedure, and a table refuses both. |
 
 The same games as they were before the rebuild are kept in `engine/tests/python_games`. `core/tests/play/neutrality.rs` checks their recorded routes there, so older saves and the comparisons for requirement 24 keep their baseline.
