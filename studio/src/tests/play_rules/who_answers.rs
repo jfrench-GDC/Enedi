@@ -28,7 +28,7 @@ fn by_keyboard(rt: &mut Runtime<Studio>, key: &str) {
 }
 
 /// A book with a coin others may change, and an action open on its steps.
-fn asking() -> Author {
+pub(super) fn asking() -> Author {
     let mut a = Author::blank("Asking", &["Ada", "Bo", "Cy"]);
     a.tab("tracks");
     let coin = a.value("resource", "Coin", 9, 2, false);

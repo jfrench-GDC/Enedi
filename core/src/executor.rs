@@ -450,7 +450,7 @@ pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
     let session_value = between_actions(session_value);
     let session = &session_value.to_string();
     let body = match kind {
-        "end_turn" => end_turn_body(session)?,
+        "end_turn" => end_turn_body(session, &command)?,
         "play" => play_body(session, &command)?,
         "answer" => resume_body(session, &command, "answer")?,
         "cancel" => resume_body(session, &command, "cancel")?,
@@ -691,12 +691,40 @@ fn refuse_illegal_dice(count: i64, sides: i64, supply: bool) -> Result<(), Strin
     Ok(())
 }
 
-fn end_turn_body(session: &str) -> Result<Value, String> {
-    let session: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
+    let mut session: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
     if session.get("pause").is_some_and(Value::is_object) {
         return Err("Resolve the open choice before the turn ends".into());
     }
-    completed_tick(session)
+    let over = match turns_of(&session) {
+        Some(now) => {
+            let actor = command["actor"].as_str().unwrap_or("");
+            if let Some(reason) = now.waits(actor, &command["view"]["seats"]) {
+                return Err(reason);
+            }
+            let (turn, over) = now.end(actor);
+            session["seating"]["turn"] = turn;
+            over
+        }
+        None => true,
+    };
+    match over {
+        true => completed_tick(session),
+        // What lasts for rounds counts down when the round is over, not before.
+        false => Ok(settled(&mut Runner::from_session(session)?)),
+    }
+}
+
+/// Where this table stands in its round, for a book that says whose turn it is.
+fn turns_of(session: &Value) -> Option<crate::turns::Now<'_>> {
+    let seats: Vec<String> = session["seats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.as_str().or_else(|| row["id"].as_str()))
+        .map(str::to_string)
+        .collect();
+    crate::turns::now(&session["document"], &session["seating"], &seats)
 }
 
 /// A numeric input that is neither a resource nor an integer in the profile.
@@ -874,6 +902,11 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
         .cloned()
     {
         session_owned["seats"] = seats;
+    }
+    let turn = turns_of(&session_owned);
+    let names = &command["view"]["seats"];
+    if let Some(reason) = turn.and_then(|now| now.refuses(actor, procedure, names)) {
+        return Err(reason);
     }
     // Whoever the last action was aimed at or said to is not part of this one.
     if let Some(session) = session_owned.as_object_mut() {
@@ -1349,6 +1382,10 @@ fn state_patch(body: &Value) -> Value {
         }
         patch["journey"] = kept;
     }
+    let turn = &body["session"]["seating"]["turn"];
+    if !turn.is_null() {
+        patch["seating"] = json!({ "turn": turn });
+    }
     patch
 }
 
@@ -1397,6 +1434,11 @@ fn completed_tick(session: Value) -> Result<Value, String> {
     let mut runner = Runner::from_session(session)?;
     runner.journey_turn()?;
     runner.tick();
+    Ok(settled(&mut runner))
+}
+
+/// What a command that ran no steps leaves behind.
+fn settled(runner: &mut Runner) -> Value {
     let frame = Frame {
         map: json!({"status": "completed", "outputs": {}, "id": ""})
             .as_object()
@@ -1404,7 +1446,7 @@ fn completed_tick(session: Value) -> Result<Value, String> {
             .unwrap_or_default(),
         parent: None,
     };
-    Ok(runner.result(&frame))
+    runner.result(&frame)
 }
 
 pub fn resume_value(

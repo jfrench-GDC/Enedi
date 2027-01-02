@@ -838,7 +838,8 @@ fn apply_attached(
         }
         seen = answer;
     }
-    if matches!(seen["type"].as_str(), Some("play" | "answer")) {
+    let turns = seen["type"] == "end_turn" && crate::turns::used(&session["document"]);
+    if turns || matches!(seen["type"].as_str(), Some("play" | "answer")) {
         let actor = seen["actor"].as_str().unwrap_or("").to_string();
         let target = seen["target"].as_str().unwrap_or("").to_string();
         if campaign["scenario"].is_object() && scenario_play::seats(campaign).contains(&actor) {

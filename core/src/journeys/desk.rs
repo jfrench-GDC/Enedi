@@ -205,6 +205,9 @@ impl Desk {
             "known_facts": self.known(actor), "scenario_facts": self.story_facts(),
             "done_procs": kept("done_procs", json!([])), "dice": self.dice(),
             "journeys": self.document["journeys"], "journey": self.journey(),
+            "turns": self.document["turns"],
+            "seating": {"order": self.seats(), "turn": self.state.get("seating")
+                .map_or(&Value::Null, |seating| &seating["turn"])},
         });
         if let Some(open) = &self.open {
             view["pending"] = json!({"decision": "try", "actor": self.asking(),
@@ -378,7 +381,8 @@ impl Desk {
             return self.apply(session, command, &acting);
         }
         if action == "end-turn" {
-            let command = json!({"schema": 1, "type": "end_turn", "facts": facts});
+            let command = json!({"schema": 1, "type": "end_turn", "actor": actor, "facts": facts,
+                "view": {"seats": self.view(actor)["seats"]}});
             return self.apply(self.session(actor), command, actor);
         }
         let mut command = json!({"schema": 1, "type": "play", "procedure": action, "actor": actor,

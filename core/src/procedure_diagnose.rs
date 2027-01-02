@@ -120,6 +120,7 @@ const DOC_KEYS: &[&str] = &[
     "values",
     "instruments",
     "journeys",
+    "turns",
 ];
 const PROC_KEYS: &[&str] = &[
     "id",
@@ -571,6 +572,15 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
     for row in procedures {
         if let Some(id) = row.get("id").and_then(Value::as_str) {
             known.insert(id.to_string(), row);
+        }
+    }
+    if document.get("turns").is_some() {
+        let whole = crate::journeys::expand(document).unwrap_or_else(|_| document.clone());
+        let listed = rows(&whole, "procedures");
+        let open = listed.iter().filter(|row| row["player_action"] == true);
+        let actions = open.filter_map(|row| row["id"].as_str().map(str::to_string));
+        for (at, text) in crate::turns::faults(document, &actions.collect()) {
+            diags.push(diag(&at, text));
         }
     }
     let mut by_id = BTreeSet::new();

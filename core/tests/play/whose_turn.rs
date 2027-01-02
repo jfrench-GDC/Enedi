@@ -1,0 +1,163 @@
+//! M11 part A. Authored rounds and phases, with whose turn it is kept by the rules.
+
+use serde_json::{json, Value};
+
+use crate::projects::{
+    action, adjust, book, branch, published, ref_to, refused_publication, resource, Project,
+};
+use crate::table::*;
+
+fn three_seats(book: &Value) -> Project {
+    let seats = ["ada", "bo", "cy"].map(|seat| json!({"id": seat, "name": capital(seat), "hp": 9}));
+    published(book, Dice::Seed(1), &json!(seats), &Value::Null)
+}
+
+/// Each player trades in turn, then all of them rest at once.
+fn market() -> Value {
+    let yes_or_no = json!([{"id": "yes", "label": "Yes", "value": true},
+        {"id": "no", "label": "No", "value": false}]);
+    let sell = json!([
+        json!({"op": "choice", "as": "deal", "prompt": "Will you buy?", "type": "boolean",
+            "ask": {"who": "target"}, "options": yes_or_no}),
+        branch(
+            ref_to("deal"),
+            json!([
+                adjust("coin", 1, json!({})),
+                adjust(
+                    "coin",
+                    -1,
+                    json!({"target": {"asked": "deal", "gave": "yes"}})
+                )
+            ]),
+            json!([])
+        ),
+    ]);
+    let mark = json!([json!({"op": "condition", "id": "tired", "duration": {"rounds": 1}})]);
+    book(
+        "market",
+        json!([
+            action("sell", sell, json!({})),
+            action("nap", mark, json!({}))
+        ]),
+        json!({
+            "resources": [resource("coin", 3, 9, "personal", json!({"other_write": true}))],
+            "conditions": [{"id": "tired", "label": "Tired"}],
+            "turns": {"phases": [
+                {"id": "trade", "label": "Trade", "who": "each", "actions": ["sell"]},
+                {"id": "rest", "label": "Rest", "who": "everyone", "actions": ["nap"]},
+            ]},
+        }),
+    )
+}
+
+fn acting(table: &Project) -> Vec<String> {
+    let shown = table.view("ada")["turn"]["acting"].clone();
+    let rows = shown.as_array().cloned().unwrap_or_default();
+    rows.iter().map(|row| row["name"].s().to_string()).collect()
+}
+
+#[test]
+fn three_seats_take_turns_and_only_the_asked_one_answers() {
+    let table = three_seats(&market());
+    assert_eq!(acting(&table), ["Ada"]);
+    assert_eq!(table.blocked("sell", "bo"), "It is Ada's turn");
+    assert_eq!(table.blocked("end-turn", "bo"), "It is Ada's turn");
+    assert_eq!(table.blocked("nap", "ada"), "Not in the Trade phase");
+    table.refuse("end-turn", "bo", json!({}));
+    table.refuse("sell", "bo", json!({"target": "cy"}));
+    table.refuse("nap", "ada", json!({}));
+
+    table.play("sell", "ada", json!({"target": "cy"}));
+    table.reload();
+    table.refuse("end-turn", "ada", json!({}));
+    let answers = table.answers("cy");
+    assert_eq!(table.answers("bo"), json!({}));
+    table.refuse(answers["Yes"].s(), "bo", json!({}));
+    table.answer("Yes", "cy");
+    assert_eq!(table.balance("coin", "ada"), 4);
+    assert_eq!(table.balance("coin", "cy"), 2);
+
+    // Answering on somebody else's turn does not pass the turn.
+    assert_eq!(acting(&table), ["Ada"]);
+    table.play("end-turn", "ada", json!({}));
+    table.reload();
+    assert_eq!(acting(&table), ["Bo"]);
+    table.refuse("end-turn", "ada", json!({}));
+    table.play("sell", "bo", json!({"target": "ada"}));
+    table.answer("No", "ada");
+    table.play("end-turn", "bo", json!({}));
+    table.play("end-turn", "cy", json!({}));
+    table.proof();
+}
+
+#[test]
+fn everyone_acts_in_a_shared_phase_and_a_round_ends_once() {
+    let table = three_seats(&market());
+    for seat in ["ada", "bo", "cy"] {
+        table.play("end-turn", seat, json!({}));
+    }
+    assert_eq!(acting(&table), ["Ada", "Bo", "Cy"]);
+    let says = table.view("ada")["turn"]["says"].clone();
+    assert_eq!(says, "Round 1 · Rest · Ada, Bo, Cy to finish");
+    table.play("nap", "cy", json!({}));
+    table.play("end-turn", "cy", json!({}));
+    assert_eq!(
+        table.blocked("nap", "cy"),
+        "Waiting for the other players to finish"
+    );
+    table.refuse("end-turn", "cy", json!({}));
+    table.reload();
+    table.play("end-turn", "ada", json!({}));
+    let tired = |table: &Project| table.state()["conditions"].as_array().map_or(0, Vec::len);
+    assert_eq!(tired(&table), 1, "the round is not over yet");
+    table.play("end-turn", "bo", json!({}));
+    assert_eq!(tired(&table), 0, "a round has passed");
+    assert_eq!(table.view("bo")["turn"]["round"], 2);
+    assert_eq!(acting(&table), ["Ada"]);
+    table.proof();
+}
+
+#[test]
+fn a_game_with_other_words_plays_by_its_own_order() {
+    let authored = book(
+        "choir",
+        json!([action(
+            "sing",
+            json!([json!({"op": "advance", "track": "volume", "amount": 1})]),
+            json!({})
+        )]),
+        json!({"tracks": [{"id": "volume", "label": "Volume", "min": 0, "max": 9, "initial": 0}],
+            "turns": {"phases": [{"id": "verse", "who": "each"}]}}),
+    );
+    let table = three_seats(&authored);
+    for seat in ["ada", "bo", "cy", "ada"] {
+        table.play("sing", seat, json!({}));
+        table.play("end-turn", seat, json!({}));
+    }
+    assert_eq!(acting(&table), ["Bo"]);
+    assert_eq!(table.view("bo")["turn"]["phase"], "verse");
+    table.proof();
+}
+
+#[test]
+fn a_book_without_turns_still_ends_one_turn_for_the_table() {
+    let mut plain = market();
+    let removed = plain["procedures"]
+        .as_object_mut()
+        .map(|doc| doc.remove("turns"));
+    assert!(removed.flatten().is_some());
+    let table = three_seats(&plain);
+    assert!(table.view("ada")["turn"].is_null());
+    table.play("end-turn", "cy", json!({}));
+    table.play("nap", "bo", json!({}));
+    table.play("end-turn", "ada", json!({}));
+    table.proof();
+}
+
+#[test]
+fn a_round_that_cannot_be_played_is_not_published() {
+    let mut broken = market();
+    broken["procedures"]["turns"]["phases"][0]["actions"] = json!(["fly"]);
+    let said = text(&refused_publication(&broken));
+    assert!(said.contains("choose an action players can take"), "{said}");
+}

@@ -291,7 +291,7 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
     if !session["document"]["journeys"].is_null() {
         session["journey"] = journey(campaign, &session, &people(campaign));
     }
-    if crate::questions::used(&session["document"]) {
+    if crate::questions::used(&session["document"]) || crate::turns::used(&session["document"]) {
         let seats = scenario_play::seats(campaign);
         session["seating"] = crate::seats::seating(&session["seating"], &seats);
     }
@@ -366,6 +366,10 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     if !document["journeys"].is_null() {
         view["journeys"] = document["journeys"].clone();
         view["journey"] = kept["journey"].clone();
+    }
+    if crate::turns::used(&document) {
+        view["turns"] = document["turns"].clone();
+        view["seating"] = kept["seating"].clone();
     }
     for part in ["seats", "scene_actors"] {
         for at in 0..view[part].as_array().map_or(0, Vec::len) {

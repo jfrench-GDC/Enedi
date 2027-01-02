@@ -107,6 +107,7 @@ mod table_facts;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
 pub mod try_it;
+pub mod turns;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod typed_line;
 pub mod voice;

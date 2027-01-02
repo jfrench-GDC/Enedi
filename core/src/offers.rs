@@ -18,7 +18,15 @@ pub fn offers(view: &str) -> Result<String, String> {
     if let Some(journey) = crate::journeys::offer::summary(view) {
         body["journey"] = journey;
     }
+    if let Some(turn) = turn(view) {
+        body["turn"] = turn.shown(&view["seats"]);
+    }
     serde_json::to_string(&body).map_err(|err| err.to_string())
+}
+
+/// Where the table stands in its round, when the book says whose turn it is.
+fn turn(view: &Value) -> Option<crate::turns::Now<'_>> {
+    crate::turns::now(view, &view["seating"], &[])
 }
 
 /// What a seat reads off the table, without what it may do.
@@ -288,14 +296,21 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         .iter()
         .any(|row| row.get("id").and_then(Value::as_str) == Some(END_TURN))
     {
+        let turn = turn(view);
+        let waits = turn
+            .as_ref()
+            .and_then(|now| now.waits(&actor, &view["seats"]));
+        let closes = turn.is_none_or(|now| now.closes());
         let blocked = if pending.is_some() {
-            TURN_BLOCKED
-        } else if crate::journeys::offer::foe_waits(view) {
-            crate::executor::FOE_WAITS
+            TURN_BLOCKED.to_string()
+        } else if let Some(waits) = waits {
+            waits
+        } else if closes && crate::journeys::offer::foe_waits(view) {
+            crate::executor::FOE_WAITS.to_string()
         } else {
-            ""
+            String::new()
         };
-        actions.push(chip(END_TURN, "End turn", json!({}), blocked));
+        actions.push(chip(END_TURN, "End turn", json!({}), &blocked));
     }
     Ok(actions)
 }
@@ -524,6 +539,10 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     let alive = alive || (view["down"] == true && asks_about_health(view, row));
     if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
         return Ok("Actor unavailable".into());
+    }
+    let id = text(row.get("id"));
+    if let Some(reason) = turn(view).and_then(|now| now.refuses(actor, &id, &view["seats"])) {
+        return Ok(reason);
     }
     let target = target_use(view, row);
     if target.another && aimable(view, row, target.audience).is_empty() {
