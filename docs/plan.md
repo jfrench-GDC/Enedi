@@ -379,13 +379,19 @@ Studio already has much of P2: the saved and working-copy line, counts, groups, 
 
 **Part A, in the core. Owns** `core/src/rule_index.rs`, `core/src/rule_cases.rs` and their tests. It changes no Studio screen.
 
-- [ ] One index of what each rule, value, item, card, place and control reads, changes, calls, unlocks, offers and is used by, including indirect readers (33, 35, 36).
-- [ ] An impact answer for a proposed change or removal: what breaks, what changes and where to go (35, 36).
-- [ ] Saved test cases: starting state, actor, target, forced draws and several answers, kept with the book (43).
-- [ ] A case result with the before and after, the actions that became available and the reason for each step (43).
-- [ ] A coverage report: rules with no case, failed cases, results older than the rule, and fields that nothing reads (32, 44).
+- [x] One index of what each rule, value, item, card, place and control reads, changes, calls, unlocks, offers and is used by, including indirect readers (33, 35, 36).
+- [x] An impact answer for a proposed change or removal: what breaks, what changes and where to go (35, 36).
+- [x] Saved test cases: starting state, actor, target, forced draws and several answers, kept with the book (43).
+- [x] A case result with the before and after, the actions that became available and the reason for each step (43).
+- [x] A coverage report: rules with no case, failed cases, results older than the rule, and fields that nothing reads (32, 44).
 
 First slice: change one difficulty and list every rule, item and offer that it reaches, directly and indirectly.
+
+**Part A is built** in [#122](https://github.com/jfrench-GDC/Enedi/pull/122), [#128](https://github.com/jfrench-GDC/Enedi/pull/128) and [#130](https://github.com/jfrench-GDC/Enedi/pull/130). `cargo enedi gate` passed on 114e975. A second book with other names gives the same answers, and Lantern Struggle carries six saved cases to learn from. Its limits:
+
+- A case tests one action, not a run of several.
+- A result shows what the rules know, hidden values included, so it is for the book's author and never for a seat.
+- Studio's reference list does not hand the cases to the index yet. Part B needs that.
 
 **Part B, in Studio, after M10 finishes the ruleset pages.**
 
