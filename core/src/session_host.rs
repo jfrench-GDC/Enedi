@@ -2622,6 +2622,10 @@ fn pressed_answer(campaign: &Value, command: &Value) -> Option<Value> {
         if pending_record(campaign)?["decision"] != decision {
             return None;
         }
+        if index == "pick" {
+            answer["choice"] = crate::selection::answer(pause, command)?;
+            return Some(answer);
+        }
         if index == "write" {
             answer["choice"] = json!({"text": command["text"], "actor": command["actor"]});
             return Some(answer);
@@ -2798,6 +2802,7 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     hide_gm_pause(&mut result);
     crate::questions::hide(&mut result, seat);
     crate::scoring::hide(&mut result);
+    crate::selection::hide(&mut result, seat);
     hide_piles(&mut result, campaign, seat);
     if let Some(all) = result.as_object_mut() {
         all.remove("rolled");
@@ -2925,6 +2930,7 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     let mut view = redact_value(campaign, seat, &catalog);
     crate::questions::hide(&mut view, seat);
     crate::scoring::hide(&mut view);
+    crate::selection::hide(&mut view, seat);
     hide_piles(&mut view, campaign, seat);
     scenario_play::redact(&mut view, campaign, seat);
     view

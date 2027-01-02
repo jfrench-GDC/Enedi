@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod fields;
 #[cfg(test)]
 pub(crate) use fields::{fresh_step, keys as step_fields};
+#[path = "procedure_compose.rs"]
+mod compose;
 #[path = "procedure_turns.rs"]
 mod turns;
 
@@ -161,6 +163,9 @@ fn bind(step: &Value, known: &mut Bindings) {
         }));
         return;
     }
+    if matches!(through(step, "op"), "gather" | "select") {
+        return compose::bind(step, known);
+    }
     let (kind, capture) = match step["op"].as_str() {
         Some("roll") => ("number", Some("roll")),
         Some("compare") => ("number", Some("compare")),
@@ -307,10 +312,12 @@ fn expr_form(node: &Value) -> &str {
     } else if let Some(op) = node["calc"].as_str() {
         op
     } else {
-        ["all", "any", "not", "fact", "after", "asked"]
-            .into_iter()
-            .find(|key| node.get(*key).is_some())
-            .unwrap_or("")
+        [
+            "all", "any", "not", "fact", "after", "asked", "item", "picked",
+        ]
+        .into_iter()
+        .find(|key| node.get(*key).is_some())
+        .unwrap_or("")
     }
 }
 
@@ -539,6 +546,8 @@ impl<'a> Editor<'a> {
         let form = expr_form(node);
         let refs = self.references(known, kind);
         let first_count = self.first_count(known);
+        let first_held = self.first_held(known);
+        let first_sum = self.first_sum(known);
         let mut forms = choices(&[(
             kind,
             if kind == "boolean" {
@@ -569,6 +578,12 @@ impl<'a> Editor<'a> {
             }
             if first_count.is_some() || form == "asked" {
                 forms.extend(choices(&[("asked", "How many players answered")]));
+            }
+            if compose::in_scope(known) || form == "item" {
+                forms.extend(choices(&[("item", "What each one has")]));
+            }
+            if first_sum.is_some() || form == "picked" {
+                forms.extend(choices(&[("picked", "Over what was picked")]));
             }
             forms.extend(choices(if self.offer { &MATH[..2] } else { MATH }));
         }
@@ -610,6 +625,8 @@ impl<'a> Editor<'a> {
                     "ref" => json!({"ref": first_ref.as_deref().unwrap_or("")}),
                     "read" => json!({"read": first_capture.as_deref().unwrap_or(""), "reading":"sum"}),
                     "asked" => first_count.clone().unwrap_or_else(|| literal(kind, default)),
+                    "item" => first_held.clone().unwrap_or_else(|| literal(kind, default)),
+                    "picked" => first_sum.clone().unwrap_or_else(|| literal(kind, default)),
                     "fact" => json!({"fact": first_fact.as_deref().unwrap_or("")}),
                     "after" => json!({"after": first_proc.as_deref().unwrap_or("")}),
                     "all" | "any" => json!({(next): [old.as_object().map(|_| old.clone()).unwrap_or_else(|| literal("boolean",0)), literal("boolean",0)]}),
@@ -733,6 +750,8 @@ impl<'a> Editor<'a> {
             }
             "read" => panel = panel.child(self.reading(site, node, known, "read", false)),
             "asked" => panel = panel.child(self.count_of(site, node, known, store)),
+            "item" => panel = panel.child(self.of_each(site, node, known, store)),
+            "picked" => panel = panel.child(self.sum_of(site, node, known, store)),
             "fact" | "after" => {
                 let field = if form == "fact" { "fact" } else { "after" };
                 let (label, items) = if field == "fact" {

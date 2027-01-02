@@ -1,0 +1,669 @@
+//! The controls for steps that pick from a collection, and for what reads them.
+//!
+//! A designer says where to look, which of those count, and what to do with
+//! them. Each control appears once the answer before it gives it a meaning, so a
+//! plain "choose one of the others" shows a handful of them.
+use super::*;
+use enedi_core::selection::{self, sources};
+use fields::{Entry, Input};
+
+const HOW: &[(&str, &str)] = &[
+    ("some", "Chooses some of them"),
+    ("share", "Shares a number out over them"),
+    ("assign", "Gives each one a job"),
+];
+const NONE: &[(&str, &str)] = &[
+    ("refuse", "Refuse the action"),
+    ("skip", "Go on with nothing chosen"),
+];
+const TIES: &[(&str, &str)] = &[
+    ("first", "Keep the one found first"),
+    ("all", "Keep them all"),
+    ("none", "Keep none of them"),
+    ("chance", "Let chance decide"),
+];
+const GONE: &[(&str, &str)] = &[
+    ("drop", "Leave it out and go on"),
+    ("again", "Ask the same question again"),
+    ("stop", "Call the action off and pay back"),
+];
+const ORDER: &[(&str, &str)] = &[("highest", "Highest first"), ("lowest", "Lowest first")];
+const DOES: &[(&str, &str)] = &[
+    ("count", "How many"),
+    ("sum", "The total"),
+    ("highest", "The highest"),
+    ("lowest", "The lowest"),
+];
+const WHO: &[(&str, &str)] = &[
+    ("", "The acting player"),
+    ("target", "The character this action is aimed at"),
+    ("next", "The next player round the table"),
+    ("previous", "The player before"),
+];
+
+/// The fields of these steps, in the order an author thinks of them.
+pub(super) fn entries(op: &str) -> &'static [Entry] {
+    const fn special(key: &'static str, label: &'static str) -> Entry {
+        Entry {
+            key,
+            label,
+            input: Input::Special,
+        }
+    }
+    const FROM: Entry = special("from", "Look through");
+    const WHERE: Entry = special("where", "Only those where");
+    const WITHOUT: Entry = special("without", "Leave out");
+    const NAME: Entry = Entry {
+        key: "as",
+        label: "Name of what is picked",
+        input: Input::Name,
+    };
+    static GATHER: [Entry; 10] = [
+        FROM,
+        WHERE,
+        WITHOUT,
+        special("same", "Only groups that share"),
+        special("size", "How many make a group"),
+        special("by", "Put them in order by"),
+        Entry {
+            key: "order",
+            label: "Which comes first",
+            input: Input::First(ORDER),
+        },
+        special("take", "How many to keep"),
+        Entry {
+            key: "ties",
+            label: "When the last place is tied",
+            input: Input::First(TIES),
+        },
+        NAME,
+    ];
+    static SELECT: [Entry; 16] = [
+        Entry {
+            key: "prompt",
+            label: "Question",
+            input: Input::Words,
+        },
+        special("ask", "Who chooses"),
+        FROM,
+        WHERE,
+        WITHOUT,
+        Entry {
+            key: "how",
+            label: "The player",
+            input: Input::First(HOW),
+        },
+        special("slots", "Jobs"),
+        special("total", "How much is shared out"),
+        special("least", "At least this many"),
+        special("most", "At most this many"),
+        special("each_least", "Each one gets at least"),
+        special("each_most", "Each one gets at most"),
+        Entry {
+            key: "spare",
+            label: "Some of it may be left over",
+            input: Input::Flag(false),
+        },
+        Entry {
+            key: "ordered",
+            label: "The order they are chosen in counts",
+            input: Input::Flag(false),
+        },
+        Entry {
+            key: "none",
+            label: "If there is too little to choose from",
+            input: Input::First(NONE),
+        },
+        NAME,
+    ];
+    static RECHECK: [Entry; 2] = [
+        special("of", "Check again"),
+        Entry {
+            key: "gone",
+            label: "If something is gone",
+            input: Input::First(GONE),
+        },
+    ];
+    match op {
+        "gather" => &GATHER,
+        "select" => &SELECT,
+        "recheck" => &RECHECK,
+        _ => &[],
+    }
+}
+
+/// Whether a field means anything on this step as it stands.
+pub(super) fn matters(step: &Value, key: &str) -> bool {
+    let how = step["how"].as_str().unwrap_or("some");
+    match key {
+        "size" => !step["same"].is_null(),
+        "order" => !step["by"].is_null(),
+        "ties" => !step["by"].is_null() && !step["take"].is_null(),
+        "slots" => how == "assign",
+        "total" | "each_least" | "each_most" | "spare" => how == "share",
+        "ordered" => how == "some",
+        _ => true,
+    }
+}
+
+pub(super) fn fresh(op: &str, name: &str) -> Option<Value> {
+    Some(match op {
+        "gather" => json!({"op":"gather", "as":name, "from":"others"}),
+        "select" => {
+            json!({"op":"select", "as":name, "prompt":"What do you choose?", "from":"others",
+            "how":"some", "least":literal("number",1), "most":literal("number",1)})
+        }
+        "recheck" => json!({"op":"recheck", "of":"", "gone":"drop"}),
+        _ => return None,
+    })
+}
+
+/// A step that looks at something picked earlier can only follow a pick.
+pub(super) fn can_follow(op: &str, known: &Bindings) -> bool {
+    op != "recheck" || picked(known).next().is_some()
+}
+
+/// Point a new step at the last thing picked.
+pub(super) fn follow(step: &mut Value, known: &Bindings) {
+    if step["op"] == "recheck" {
+        step["of"] = json!(picked(known).last().map(|(name, _)| name));
+    }
+}
+
+/// What a pick leaves behind: a list to repeat over, and what the list holds.
+pub(super) fn bind(step: &Value, known: &mut Bindings) {
+    let name = through(step, "as");
+    let held = sources(&step["from"]);
+    let Some(kind) = held.first().and_then(|source| kind_of(source, known)) else {
+        return;
+    };
+    if name.is_empty() {
+        return;
+    }
+    let plain = |label: String, kind| Binding {
+        label,
+        kind,
+        capture: None,
+    };
+    let label = step["label"].as_str();
+    let label = label.map_or_else(|| pretty(name), str::to_owned);
+    known.insert(name.into(), plain(label.clone(), "collection"));
+    known.insert(selection::ledger(name), plain(label, kind));
+}
+
+/// What a collection holds: seats, cards or dice.
+fn kind_of(source: &str, known: &Bindings) -> Option<&'static str> {
+    if selection::PEOPLE.contains(&source) {
+        return Some("seat");
+    }
+    match source.split_once('.')? {
+        ("zone", _) => Some("card"),
+        ("roll", _) => Some("die"),
+        ("list", name) => known.get(&selection::ledger(name)).map(|row| row.kind),
+        _ => None,
+    }
+}
+
+/// Everything picked so far, by name.
+fn picked(known: &Bindings) -> impl Iterator<Item = (&str, &Binding)> {
+    known
+        .iter()
+        .filter_map(|(id, row)| Some((id.strip_prefix("picked.")?, row)))
+}
+
+/// A rule about each thing of a collection can read what that thing holds.
+/// `of` names the pick it came from, when it has one.
+fn each(known: &Bindings, kind: &'static str, of: &str) -> Bindings {
+    let mut inside = known.clone();
+    inside.insert(
+        selection::ITEM.into(),
+        Binding {
+            label: of.to_owned(),
+            kind,
+            capture: None,
+        },
+    );
+    inside
+}
+
+/// A change to each picked character can read what that one was given.
+pub(super) fn about_target(step: &Value, known: &Bindings) -> Bindings {
+    match step["target"]["picked"].as_str() {
+        Some(name) => each(known, "seat", name),
+        None => known.clone(),
+    }
+}
+
+/// The key a chooser uses for a target or a sum over something picked.
+pub(super) fn key_of(node: &Value) -> Option<String> {
+    let name = node["picked"].as_str()?;
+    Some(format!("picked/{name}/{}", through(node, "slot")))
+}
+
+pub(super) fn in_scope(known: &Bindings) -> bool {
+    known.contains_key(selection::ITEM)
+}
+
+impl Editor<'_> {
+    /// The step that picked something under this name.
+    fn pick_step(&self, name: &str) -> Value {
+        let mut found = Value::Null;
+        let steps = self.proc["steps"].as_array().map(Vec::as_slice);
+        all_steps(steps.unwrap_or_default(), &mut |step| {
+            if matches!(through(step, "op"), "select" | "gather") && step["as"] == name {
+                found = step.clone();
+            }
+        });
+        found
+    }
+
+    /// Each pick, and each job things were given in it.
+    fn picks(&self, known: &Bindings, kind: Option<&str>) -> Vec<(String, String, Value)> {
+        let mut rows = vec![];
+        for (name, row) in picked(known) {
+            if kind.is_some_and(|kind| row.kind != kind) {
+                continue;
+            }
+            let mut add = |label: String, node: Value| {
+                rows.push((key_of(&node).unwrap_or_default(), label, node));
+            };
+            add(format!("Each of {}", row.label), json!({"picked": name}));
+            let step = self.pick_step(name);
+            let slots = step["slots"].as_array().into_iter().flatten();
+            for slot in slots.filter(|_| step["how"] == "assign") {
+                let id = through(slot, "id");
+                let job = slot["label"].as_str().unwrap_or(id);
+                add(
+                    format!("{} · {job}", row.label),
+                    json!({"picked": name, "slot": id}),
+                );
+            }
+        }
+        rows
+    }
+
+    /// The characters an earlier step picked, for a step that changes someone.
+    pub(super) fn picked_seats(&self, known: &Bindings) -> Vec<(String, Value, String)> {
+        let rows = self.picks(known, Some("seat")).into_iter();
+        rows.map(|(key, label, node)| (key, node, label)).collect()
+    }
+
+    /// The first sum this step could work out over something picked.
+    pub(super) fn first_sum(&self, known: &Bindings) -> Option<Value> {
+        let (name, _) = picked(known).next()?;
+        Some(json!({"picked": name}))
+    }
+
+    /// What one thing of a collection holds that a rule can read.
+    fn held_by_each(&self, known: &Bindings) -> Vec<(String, String)> {
+        let Some(each) = known.get(selection::ITEM) else {
+            return vec![];
+        };
+        let named = |group: &str, sort: &str| -> Vec<(String, String)> {
+            (self.definitions(group))
+                .map(|row| (format!("{sort}.{}", pid(row)), label_of(row)))
+                .collect()
+        };
+        let mut rows = match each.kind {
+            "seat" => {
+                let mut rows = named("resources", "resource");
+                rows.extend(named("tracks", "track"));
+                rows
+            }
+            "card" => {
+                let doc = Value::Object(self.doc.clone());
+                (crate::procedure_ui::piles::icon_options(&doc).into_iter())
+                    .map(|(id, label)| (format!("icon.{id}"), label))
+                    .collect()
+            }
+            _ => {
+                let mut rows = choices(&[("face", "The number it shows"), ("sides", "Its sides")]);
+                let symbols = self.symbols().into_iter();
+                let symbols = symbols.filter(|(id, _)| id != "blank");
+                rows.extend(symbols.map(|(id, label)| (format!("symbol.{id}"), label)));
+                rows
+            }
+        };
+        if self.pick_step(&each.label)["how"] == "share" {
+            rows.insert(0, ("amount".into(), "The amount it was given".into()));
+        }
+        rows
+    }
+
+    /// What a new rule about each thing starts by reading.
+    pub(super) fn first_held(&self, known: &Bindings) -> Option<Value> {
+        let (id, _) = self.held_by_each(known).into_iter().next()?;
+        Some(json!({"item": id}))
+    }
+
+    /// Something that each thing in the collection holds.
+    pub(super) fn of_each(
+        &self,
+        site: &Site,
+        node: &Value,
+        known: &Bindings,
+        store: impl Fn(&mut Studio, Value) + Clone + 'static,
+    ) -> El {
+        chooser(
+            self.s,
+            self.k,
+            &site.key("item"),
+            "Read",
+            &self.held_by_each(known),
+            through(node, "item"),
+            move |s, id| store(s, json!({"item": id})),
+        )
+    }
+
+    /// A number worked out over what was picked.
+    pub(super) fn sum_of(
+        &self,
+        site: &Site,
+        node: &Value,
+        known: &Bindings,
+        store: impl Fn(&mut Studio, Value) + Clone + 'static,
+    ) -> El {
+        let rows = self.picks(known, None);
+        let listed: Vec<_> = (rows.iter())
+            .map(|(key, label, _)| (key.clone(), label.clone()))
+            .collect();
+        let keep = store.clone();
+        let now = key_of(node).unwrap_or_default();
+        let mut panel = column().child(chooser(
+            self.s,
+            self.k,
+            &site.key("picked"),
+            "Work it out over",
+            &listed,
+            &now,
+            move |s, pick| {
+                if let Some((_, _, node)) = rows.iter().find(|(key, _, _)| key == pick) {
+                    keep(s, node.clone());
+                }
+            },
+        ));
+        let name = through(node, "picked");
+        let kind = known.get(&selection::ledger(name)).map(|row| row.kind);
+        let inside = each(known, kind.unwrap_or("seat"), name);
+        let first = self.first_held(&inside);
+        let old = node.clone();
+        panel = panel.child(chooser(
+            self.s,
+            self.k,
+            &site.key("do"),
+            "Take",
+            &choices(DOES),
+            node["do"].as_str().unwrap_or("count"),
+            move |s, does| {
+                let mut next = old.clone();
+                next["do"] = json!(does);
+                if does == "count" {
+                    next.as_object_mut().map(|row| row.remove("of"));
+                } else if next["of"].is_null() {
+                    next["of"] = first.clone().unwrap_or_else(|| json!({"item": "amount"}));
+                }
+                store(s, next);
+            },
+        ));
+        if node["of"].is_null() {
+            return panel;
+        }
+        panel.child(self.expression(
+            site,
+            "of",
+            "Read from each",
+            &node["of"],
+            &inside,
+            "number",
+            0,
+        ))
+    }
+
+    /// The fields of a step that picks, with a shape of their own.
+    pub(super) fn composing(
+        &self,
+        site: &Site,
+        step: &Value,
+        key: &'static str,
+        label: &str,
+        known: &Bindings,
+    ) -> El {
+        match key {
+            "from" | "without" => self.look_through(site, step, key, label, known),
+            "where" | "by" | "same" => {
+                let held = sources(&step["from"]);
+                let (first, of) = match held.first() {
+                    Some(source) => (
+                        kind_of(source, known),
+                        source.strip_prefix("list.").unwrap_or(""),
+                    ),
+                    None => (None, ""),
+                };
+                let inside = each(known, first.unwrap_or("seat"), of);
+                let held = self.first_held(&inside);
+                let start = match key {
+                    "where" => json!({"calc": "gte",
+                        "of": [held.unwrap_or_else(|| literal("number", 0)), literal("number", 1)]}),
+                    _ => held.unwrap_or_else(|| literal("number", 0)),
+                };
+                self.maybe(site, step, key, label, &inside, start)
+            }
+            "slots" => self.jobs(site, step),
+            "ask" => self.who_picks(site, step, known),
+            "of" => {
+                let rows: Vec<_> = picked(known)
+                    .map(|(name, row)| (name.to_owned(), row.label.clone()))
+                    .collect();
+                let place = site.clone();
+                chooser(
+                    self.s,
+                    self.k,
+                    &site.key("of"),
+                    label,
+                    &rows,
+                    through(step, "of"),
+                    move |s, id| place.put(s, "of", json!(id)),
+                )
+            }
+            "total" => self.expression(site, key, label, &step[key], known, "number", 1),
+            _ => {
+                let start = if key == "size" { 2 } else { 1 };
+                self.maybe(site, step, key, label, known, literal("number", start))
+            }
+        }
+    }
+
+    /// A rule or a number the author may leave out.
+    fn maybe(
+        &self,
+        site: &Site,
+        step: &Value,
+        key: &'static str,
+        label: &str,
+        known: &Bindings,
+        start: Value,
+    ) -> El {
+        let place = site.clone();
+        if step[key].is_null() {
+            return press(
+                self.k,
+                &format!("{label}…"),
+                site.key(key),
+                false,
+                move |s| place.put(s, key, start.clone()),
+            );
+        }
+        let kind = if key == "where" { "boolean" } else { "number" };
+        column()
+            .child(self.expression(site, key, label, &step[key], known, kind, 0))
+            .child(press(
+                self.k,
+                &format!("Remove: {}", label.to_lowercase()),
+                site.key(key),
+                false,
+                move |s| place.put(s, key, Value::Null),
+            ))
+    }
+
+    /// The collections to look through. One step holds things of one kind.
+    fn look_through(
+        &self,
+        site: &Site,
+        step: &Value,
+        key: &'static str,
+        label: &str,
+        known: &Bindings,
+    ) -> El {
+        let mut rows = choices(&[
+            ("others", "The other characters"),
+            ("everyone", "Every character"),
+        ]);
+        if self
+            .doc
+            .get("journeys")
+            .is_some_and(|row| row["fight"].is_object())
+        {
+            rows.push(("foes".into(), "Foes here".into()));
+        }
+        for zone in self.definitions("zones") {
+            let id = pid(zone);
+            rows.push((format!("zone.{id}"), format!("Cards in {}", label_of(zone))));
+        }
+        for (id, row) in known.iter().filter(|(_, row)| row.capture == Some("roll")) {
+            rows.push((format!("roll.{id}"), format!("Dice of {}", row.label)));
+        }
+        for (name, row) in picked(known) {
+            rows.push((format!("list.{name}"), format!("Picked · {}", row.label)));
+        }
+        let held = |field: &str| -> Vec<String> {
+            let held = sources(&step[field]).into_iter();
+            held.map(str::to_owned).collect()
+        };
+        let looks = held("from");
+        let kind = looks.first().and_then(|source| kind_of(source, known));
+        if key == "without" {
+            // Only what could be in there is worth leaving out.
+            rows.retain(|(id, _)| {
+                kind_of(id, known) == kind
+                    && !looks.contains(id)
+                    && !matches!(id.as_str(), "others" | "everyone")
+            });
+            if rows.is_empty() {
+                return column().key(site.key(key));
+            }
+        }
+        let kinds: BTreeMap<String, Option<&'static str>> = (rows.iter())
+            .map(|(id, _)| (id.clone(), kind_of(id, known)))
+            .collect();
+        let chosen = held(key);
+        let (current, place) = (chosen.clone(), site.clone());
+        column().key(site.key(key)).child(pickers::choice_chips(
+            self.k,
+            label,
+            &site.key(key),
+            &rows,
+            &chosen,
+            move |s, id| {
+                let mut next = current.clone();
+                if let Some(at) = next.iter().position(|row| row == id) {
+                    next.remove(at);
+                } else {
+                    // Cards and characters are not picked in one go.
+                    next.retain(|row| kinds.get(row) == kinds.get(id));
+                    next.push(id.to_owned());
+                }
+                let next = match next.as_slice() {
+                    [] => Value::Null,
+                    [one] => json!(one),
+                    several => json!(several),
+                };
+                place.put(s, key, next);
+            },
+        ))
+    }
+
+    /// The jobs a player hands out, and how many things each takes.
+    fn jobs(&self, site: &Site, step: &Value) -> El {
+        let list = site.child("slots");
+        let rows = step["slots"].as_array().cloned().unwrap_or_default();
+        let mut panel = column().child(shell::kicker(self.k, "Jobs to hand out"));
+        for (i, job) in rows.iter().enumerate() {
+            let at = list.child(i);
+            let place = at.clone();
+            panel = panel.child(self.words(
+                &at.key("label"),
+                "Name of the job",
+                through(job, "label"),
+                move |s, words| place.put(s, "label", json!(words)),
+            ));
+            for (key, label) in [("least", "Takes at least"), ("most", "Takes at most")] {
+                let place = at.clone();
+                panel = panel.child(pickers::number_opt(
+                    self.k,
+                    self.s,
+                    &at.key(key),
+                    label,
+                    job[key].as_i64(),
+                    0..=99,
+                    true,
+                    move |s, n| place.put(s, key, n.map_or(Value::Null, |n| json!(n))),
+                ));
+            }
+            let all = list.clone();
+            panel = panel.child(press(
+                self.k,
+                "Remove this job",
+                at.key("remove"),
+                false,
+                move |s| all.drop_row(s, i),
+            ));
+        }
+        let new = (1..)
+            .map(|n| format!("job-{n}"))
+            .find(|id| rows.iter().all(|row| row["id"] != id.as_str()))
+            .unwrap_or_default();
+        let place = site.clone();
+        panel.child(press(
+            self.k,
+            "Add a job",
+            site.key("slots"),
+            false,
+            move |s| {
+                place.push(
+                    s,
+                    "slots",
+                    json!({"id": new, "label": pretty(&new), "most": 1}),
+                )
+            },
+        ))
+    }
+
+    /// One seat chooses: the acting player, or one named by where it sits.
+    fn who_picks(&self, site: &Site, step: &Value, known: &Bindings) -> El {
+        let now = through(&step["ask"], "who");
+        let place = site.clone();
+        let panel = column().child(chooser(
+            self.s,
+            self.k,
+            &site.key("ask"),
+            "Who chooses",
+            &choices(WHO),
+            now,
+            move |s, who| {
+                place.edit(s, |step| {
+                    if who.is_empty() {
+                        step.as_object_mut().map(|step| step.remove("ask"));
+                    } else {
+                        step["ask"]["who"] = json!(who);
+                    }
+                })
+            },
+        ));
+        if now.is_empty() {
+            return panel;
+        }
+        let words = "Ask a player only when";
+        let rule = literal("boolean", 1);
+        panel.child(self.maybe(&site.child("ask"), &step["ask"], "when", words, known, rule))
+    }
+}

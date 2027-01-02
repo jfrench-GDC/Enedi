@@ -229,6 +229,11 @@ impl Desk {
             view["score"] = read.unwrap_or_default();
         }
         if let Some(open) = &self.open {
+            let mut open = open.clone();
+            if open["pause"]["pick"].is_object() {
+                open["document"] = self.document.clone();
+                open = crate::executor::fresh_question(open);
+            }
             view["pending"] = json!({"decision": "try", "actor": self.asking(),
                 "pause": open["pause"]});
         }
@@ -381,6 +386,9 @@ impl Desk {
                 .and_then(|at| at.parse::<usize>().ok());
             let choice = if action.ends_with("-write") && open["pause"]["write"].is_i64() {
                 json!({"text": words})
+            } else if action.ends_with("-pick") && open["pause"]["pick"].is_object() {
+                let picked: Value = serde_json::from_str(words).unwrap_or(Value::Null);
+                json!({"picked": picked})
             } else {
                 index
                     .filter(|_| action.starts_with("answer-"))
