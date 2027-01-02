@@ -281,3 +281,24 @@ fn the_scenario_menu_opens_every_page_beside_the_same_bar() {
     assert_eq!(author.rt.state.surface, Surface::Custom);
     assert!(author.rt.find("project-nav").is_none());
 }
+
+#[test]
+fn the_about_page_lists_what_to_build_and_opens_each_page() {
+    let mut author = Author::at_board("ember-hollow");
+    author.press("edit-scenario");
+    let scene = author.rt.state.open_scenario().expect("scenario").clone();
+    let steps = crate::inspect::steps(&scene);
+    assert_eq!(steps.len(), 6);
+    assert_eq!(steps[1].page, Some(Section::Locations));
+    let mut blank = scene.clone();
+    blank.aims.clear();
+    blank.starting.clear();
+    let todo = crate::inspect::steps(&blank);
+    assert!(!todo[1].done && !todo[4].done);
+    assert!(todo[4].so_far.contains("no way to end"));
+
+    assert!(author.rt.find("scenario-guide").is_some());
+    author.press("scenario-step-open-2");
+    assert_eq!(author.rt.state.section, Section::People);
+    assert!(author.rt.find("scenario-about").is_none());
+}
