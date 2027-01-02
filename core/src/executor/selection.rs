@@ -31,6 +31,9 @@ impl Runner {
             "self" => row["value"].clone(),
             "resource" => json!(self.amount(name, &id)?),
             "track" => json!(self.track(name, &id).1),
+            "icon" if row["lay"].is_object() => {
+                json!(crate::card_ties::marks(&self.live_doc(), &row["lay"], name))
+            }
             "derived" => self.derived(name, &id)?,
             "condition" => json!(self.in_condition(name, &id)),
             "icon" => {
@@ -106,16 +109,31 @@ impl Runner {
         match sort {
             "zone" => {
                 self.ensure_actor(&actor);
-                let key = crate::piles::stored_key(&self.doc, &self.zones, name, &actor);
+                if crate::card_ties::in_play(&self.doc, name) {
+                    return Ok(self.tied_cards(sort, name, &actor));
+                }
                 let live = self.live_doc();
+                let key = crate::piles::stored_key(&self.doc, &self.zones, name, &actor);
                 let pile = self.zones.get(&key).and_then(Value::as_array);
-                Ok((pile.into_iter().flatten().map(card_id))
-                    .map(|id| {
+                let pile = pile.map_or(&[][..], Vec::as_slice);
+                let free = crate::card_offers::open(&self.doc, name, pile);
+                let cards = pile.iter().enumerate().zip(free);
+                Ok(cards
+                    .filter(|((_, card), free)| *free && !crate::card_columns::down(card))
+                    .map(|((at, card), _)| {
+                        let id = card_id(card);
                         let label = crate::journeys::label(&live, "cards", &id);
-                        json!({"id": id, "value": id, "label": label, "kind": "card"})
+                        let place = crate::card_offers::place(card, at);
+                        let mut row = json!({"id": id, "value": id, "label": label,
+                            "kind": "card", "place": place});
+                        if !card["slot"].is_null() {
+                            row["lay"] = card.clone();
+                        }
+                        row
                     })
                     .collect())
             }
+            "under" | "theirs" => Ok(self.tied_cards(sort, name, &actor)),
             "roll" => self.thrown_dice(name),
             "regions" => Ok(crate::boards::play::regions(&self.doc, name)),
             "list" => {
@@ -336,9 +354,7 @@ impl Runner {
         };
         let Some(given) = given else {
             let mut asked = step.clone();
-            asked["options"] = (rows.iter())
-                .map(|row| json!({"id": row["id"], "label": row["label"]}))
-                .collect();
+            asked["options"] = (rows.iter()).map(selection::option).collect();
             self.pause_choice(&asked, key);
             self.pause["pick"] = limits.to_value();
             return Ok("wait");
@@ -377,6 +393,10 @@ impl Runner {
     }
 
     pub(super) fn call_off(&mut self) -> Result<&'static str, String> {
+        if self.ahead.is_some() {
+            // Ending for want of something to choose is no way to finish.
+            return Err(crate::whole::NO_WAY.into());
+        }
         self.op_cancel(&json!({"refund": ["cost", "staged"]}))
     }
 
@@ -465,9 +485,7 @@ impl Runner {
             Some(limits) => (rows, limits.to_value()),
             None => (vec![], json!({"how": "some", "least": 0, "most": 0})),
         };
-        self.pause["options"] = (rows.iter())
-            .map(|row| json!({"id": row["id"], "label": row["label"]}))
-            .collect();
+        self.pause["options"] = (rows.iter()).map(selection::option).collect();
         self.pause["handles"] = rows.iter().map(|row| row["id"].clone()).collect();
         self.pause["pick"] = limits;
         // With nothing left that can be finished, all of it stays open.

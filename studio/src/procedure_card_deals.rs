@@ -17,9 +17,19 @@ const DEALS: &[(&str, &str, &str)] = &[
         "A player alone sees the next three cards, keeps one and puts the others back on top in any order.",
     ),
     (
+        "draft",
+        "Draft from packs",
+        "Each player gets a pack of five, picks a card in secret and passes the rest on, until the packs are empty.",
+    ),
+    (
         "swap",
         "Change a hand for a new one",
         "A player's hand goes back into the deck, the deck is shuffled, and they get five new cards.",
+    ),
+    (
+        "bonus",
+        "Draw with bonus cards",
+        "A player draws a card, and another for each card that shows the first mark. Change the mark in the action.",
     ),
     (
         "turn",
@@ -29,7 +39,7 @@ const DEALS: &[(&str, &str, &str)] = &[
 ];
 
 /// The pile the cards start in.
-fn deck(doc: &mut Value) -> String {
+pub(super) fn deck(doc: &mut Value) -> String {
     let full = rows_of(&doc["zones"])
         .filter(|row| row["owner"] != "personal")
         .max_by_key(|row| rows_of(&row["initial"]).count())
@@ -48,7 +58,12 @@ fn add(s: &mut Studio, kind: &str) {
     };
     change(s, |doc| {
         let deck = deck(doc);
-        let steps = if kind == "turn" {
+        let steps = if kind == "bonus" {
+            let open = pile(doc, "shared", "public", "Discards", &[]);
+            let more = icon_options(doc).into_iter().next().map(|(id, _)| id);
+            json!([{"op": "pull", "as": "drawn", "from": deck, "to": open, "count": {"lit": 1},
+                "more": more, "empty": "reshuffle", "reshuffle_from": open}])
+        } else if kind == "turn" {
             let waste = pile(doc, "shared", "public", "Discards", &[]);
             json!([{"op": "send", "cards": {"all": true}, "from": waste, "to": deck,
                 "turned": true}])
@@ -57,6 +72,14 @@ fn add(s: &mut Studio, kind: &str) {
             match kind {
                 "deal" => json!([{"op": "send", "cards": first(5), "from": deck, "to": hand,
                     "seat": "everyone"}]),
+                "draft" => {
+                    let pack = pile(doc, "personal", "owner", "Pack", &[]);
+                    json!([
+                        {"op": "send", "cards": first(5), "from": deck, "to": pack,
+                            "seat": "everyone"},
+                        {"op": "draft", "prompt": "Pick a card", "from": pack, "to": hand},
+                    ])
+                }
                 "swap" => json!([
                     {"op": "send", "cards": {"all": true}, "from": hand, "to": deck},
                     {"op": "shuffle", "zone": deck, "into": deck},
@@ -68,7 +91,7 @@ fn add(s: &mut Studio, kind: &str) {
                     json!([
                         {"op": "send", "cards": first(3), "from": deck, "to": seen},
                         {"op": "select", "as": "kept", "prompt": "Which card do you keep?",
-                            "from": from, "none": "skip"},
+                            "from": from, "most": {"lit": 1}, "none": "skip"},
                         {"op": "send", "cards": {"picked": "kept"}, "from": seen, "to": hand},
                         {"op": "select", "as": "back", "from": from, "ordered": true,
                             "prompt": "Put these back. Pick the one to be drawn first, first.",

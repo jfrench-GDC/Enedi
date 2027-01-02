@@ -1,12 +1,105 @@
 //! Playing cards to a trick.
+use super::ties::OWNER;
 use super::*;
-use crate::{card_layouts, card_moves, card_play, piles, seats, selection};
+use crate::{
+    card_columns, card_layouts, card_lists, card_moves, card_offers, card_play, card_ties, piles,
+    seats, selection,
+};
 
 impl Runner {
     pub(super) fn pile_ids(&self, zone: &str, actor: &str) -> Vec<String> {
         let key = piles::stored_key(&self.doc, &self.zones, zone, actor);
         let pile = self.zones.get(&key).and_then(Value::as_array);
         pile.into_iter().flatten().map(card_id).collect()
+    }
+
+    /// The cards of a pile that whoever acts can tell apart.
+    pub(super) fn open_ids(&self, zone: &str, actor: &str) -> Vec<String> {
+        let key = piles::stored_key(&self.doc, &self.zones, zone, actor);
+        let pile = self.zones.get(&key).and_then(Value::as_array);
+        let pile = pile.map_or(&[][..], Vec::as_slice);
+        let free = card_offers::open(&self.doc, zone, pile);
+        let open =
+            (pile.iter().zip(free)).filter(|(card, free)| *free && !card_columns::down(card));
+        open.map(|(card, _)| card_id(card)).collect()
+    }
+
+    /// The cards that can move, or the piles that an earlier card can move to.
+    pub(super) fn column_answers(&mut self, table: &str, actor: &str) -> Vec<Value> {
+        let doc = self.live_doc();
+        let card = match table.strip_prefix("onto.") {
+            Some(name) => self
+                .eval(&json!({"ref": name}))
+                .ok()
+                .map(|card| card_id(&card)),
+            None => None,
+        };
+        let columns = card_columns::Columns::new(&doc, &self.zones, actor);
+        if table == "lift.any" {
+            let cards = columns.open().into_iter();
+            return cards
+                .map(|id| json!({"id": id, "label": crate::journeys::label(&doc, "cards", &id)}))
+                .collect();
+        }
+        let found = card.and_then(|card| columns.moves(&card));
+        let piles = found.map(|found| found.onto).unwrap_or_default();
+        piles
+            .into_iter()
+            .map(|id| {
+                let name = doc["presents"]["studio_piles"][&id].as_str();
+                json!({"id": id, "label": name.unwrap_or(&id)})
+            })
+            .collect()
+    }
+
+    /// Move a card with every card on it to another pile. Then turn up the card that
+    /// was under it, and clear away a whole run, as the book says.
+    pub(super) fn op_shift(&mut self, step: &Value) -> Result<&'static str, String> {
+        let card = self.named_card(step)?;
+        let to = json_str(&self.eval(&step["to"])?);
+        let actor = json_str(&self.top().map["actor"]);
+        self.ensure_actor(&actor);
+        let doc = self.live_doc();
+        let columns = card_columns::Columns::new(&doc, &self.zones, &actor);
+        let found = columns.moves(&card).ok_or("That card cannot be moved")?;
+        if !found.onto.contains(&to) {
+            return Err("That card cannot go there".into());
+        }
+        self.shift(&found.from, found.stays, &to, &actor);
+        self.uncover(&doc, &found.from, &actor);
+        let columns = card_columns::Columns::new(&doc, &self.zones, &actor);
+        if let Some(stays) = columns.whole(&to) {
+            let done = columns.row_of(&to).map(|row| json_str(&row["to"]));
+            self.shift(&to, stays, &done.unwrap_or_default(), &actor);
+            self.uncover(&doc, &to, &actor);
+        }
+        Ok("next")
+    }
+
+    fn shift(&mut self, from: &str, stays: usize, to: &str, actor: &str) {
+        let key = |zone| piles::stored_key(&self.doc, &self.zones, zone, actor);
+        let (source, dest) = (key(from), key(to));
+        let pile = self.zones.get_mut(&source).and_then(Value::as_array_mut);
+        for card in pile.map(|pile| pile.split_off(stays)).unwrap_or_default() {
+            self.record_zone(from, to, &card);
+            self.put_in(&dest, card);
+        }
+    }
+
+    /// Turn up the top card of a column whose row says so.
+    fn uncover(&mut self, doc: &Value, zone: &str, actor: &str) {
+        let columns = card_columns::Columns::new(doc, &self.zones, actor);
+        if columns
+            .row_of(zone)
+            .is_none_or(|row| row["uncover"] != true)
+        {
+            return;
+        }
+        let key = piles::stored_key(&self.doc, &self.zones, zone, actor);
+        let pile = self.zones.get_mut(&key).and_then(Value::as_array_mut);
+        if let Some(top) = pile.and_then(|pile| pile.last_mut()) {
+            card_columns::turn_up(top);
+        }
     }
 
     /// The cards this character may play to a trick now.
@@ -240,23 +333,39 @@ impl Runner {
             Some(count) => Some(usize::try_from(int_or_zero(&self.eval(count)?)).unwrap_or(0)),
             None => None,
         };
-        let seats = self.seats_meant(&step["seat"], &actor);
+        let seats = match step["seat"] == OWNER {
+            true => vec![OWNER.to_string()],
+            false => self.seats_meant(&step["seat"], &actor),
+        };
         if seats.len() > 1 && first.is_none() {
             return Err("Those cards can go to one player only".into());
         }
         for seat in seats {
-            self.ensure_actor(&seat);
-            let source = piles::stored_key(&self.doc, &self.zones, &from, &actor);
-            let dest = piles::stored_key(&self.doc, &self.zones, &to, &seat);
-            let held = self.zones.get(&source).and_then(Value::as_array);
-            let mut held = held.cloned().unwrap_or_default();
             let mut cards = if let Some(name) = step["cards"]["picked"].as_str() {
-                let picked = &self.top().map["locals"][selection::ledger(name)];
-                self.lies_in(&source, &selection::rows(picked, &step["cards"]))?;
-                card_moves::take(&mut held, &selection::rows(picked, &step["cards"]))?
+                let picked = self.top().map["locals"][selection::ledger(name)].clone();
+                let rows = selection::rows(&picked, &step["cards"]);
+                self.take_picked(&from, &actor, &rows, step["copy"] == true)?
             } else {
+                let source = piles::stored_key(&self.doc, &self.zones, &from, &actor);
+                if let Some(count) = first {
+                    self.restock(step, &source, count, &actor);
+                }
+                let held = self.zones.get(&source).and_then(Value::as_array);
+                let mut held = held.cloned().unwrap_or_default();
+                let same = step["cards"]["matching"].as_str().map(|name| {
+                    let picked = &self.top().map["locals"][selection::ledger(name)];
+                    card_offers::matching(&mut held, &selection::rows(picked, &step["cards"]))
+                });
                 let count = first.unwrap_or(held.len()).min(held.len());
-                held.drain(..count).collect()
+                let cards = same.unwrap_or_else(|| held.drain(..count).collect());
+                // A supply that never runs out keeps what was taken from it.
+                if step["copy"] != true {
+                    self.zones.insert(source, json!(held));
+                }
+                cards
+                    .into_iter()
+                    .map(|card| (card, actor.clone()))
+                    .collect()
             };
             if first.is_some_and(|count| cards.len() < count) {
                 self.events
@@ -265,38 +374,146 @@ impl Runner {
             if step["turned"] == true {
                 cards.reverse();
             }
-            self.zones.insert(source, json!(held));
-            let cards: Vec<Value> = cards.into_iter().map(card_moves::plain).collect();
-            let count = cards.len();
             // Whoever deals to another player learns no more than that a card went.
             // A card that goes from one hidden pile to another is nobody else's business.
             let open = |zone: &str| {
                 let zone = piles::zone_meta(&self.doc, zone);
                 zone.is_none_or(|zone| !matches!(zone["visibility"].as_str(), Some("gm" | "owner")))
             };
-            let unseen = !open(&from) && !open(&to);
-            for card in cards {
-                if self.pile_full(&to, &seat) {
-                    return Err("There is no room there for those cards".into());
+            let unseen = step["down"] == true || (!open(&from) && !open(&to));
+            let mut came: Vec<(String, usize)> = vec![];
+            for (card, whose) in cards {
+                let mut card = card_moves::plain(card);
+                if step["copy"] == true {
+                    card = match card_ties::in_play(&self.doc, &to) {
+                        true => json!({"id": card_id(&card), "copy": true}),
+                        false => json!(card_id(&card)),
+                    };
                 }
-                match unseen {
-                    true => self.record_unseen(&from, &to, &card),
-                    false => self.record_zone(&from, &to, &card),
+                let place = (from.as_str(), whose.as_str());
+                for card in card_ties::arrive(&self.doc, &self.zones, card, place, &to) {
+                    let seat = match seat == OWNER {
+                        true => card_ties::owner(&card).unwrap_or(&whose).to_string(),
+                        false => seat.clone(),
+                    };
+                    self.ensure_actor(&seat);
+                    if self.pile_full(&to, &seat) {
+                        return Err("There is no room there for those cards".into());
+                    }
+                    match unseen {
+                        true => self.record_unseen(&from, &to, &card),
+                        false => self.record_zone(&from, &to, &card),
+                    }
+                    let dest = piles::stored_key(&self.doc, &self.zones, &to, &seat);
+                    let own = piles::zone_meta(&self.doc, &to).is_some_and(piles::personal);
+                    let card = match own && !card_ties::in_play(&self.doc, &to) {
+                        true => card_ties::home(card, &seat),
+                        false => card,
+                    };
+                    let card = match step["down"] == true {
+                        true => card_columns::turn_down(card),
+                        false => card,
+                    };
+                    self.put_in(&dest, card);
+                    match came.iter_mut().find(|(key, _)| *key == dest) {
+                        Some((_, count)) => *count += 1,
+                        None => came.push((dest, 1)),
+                    }
                 }
-                self.put_in(&dest, card);
             }
             let at = step["at"].as_str().unwrap_or("last");
-            let pile = self.zones.get_mut(&dest).and_then(Value::as_array_mut);
-            if let Some(pile) = pile {
-                let cards = pile.split_off(pile.len() - count);
-                card_moves::put(pile, cards, at, &beside)?;
+            for (dest, count) in came {
+                if let Some(pile) = self.zones.get_mut(&dest).and_then(Value::as_array_mut) {
+                    let cards = pile.split_off(pile.len() - count);
+                    card_moves::put(pile, cards, at, &beside)?;
+                }
             }
+        }
+        self.settle_offers(&[&from, &to]);
+        Ok("next")
+    }
+
+    /// When a deck holds too few cards, put another pile under what is left of it.
+    fn restock(&mut self, step: &Value, source: &str, count: usize, actor: &str) {
+        let held = self.zones.get(source).and_then(Value::as_array);
+        let Some(more) = step["reshuffle_from"].as_str() else {
+            return;
+        };
+        if held.map_or(0, Vec::len) >= count {
+            return;
+        }
+        let more = piles::stored_key(&self.doc, &self.zones, more, actor);
+        if step["in_order"] != true {
+            self.shuffle_into(&more, source);
+            return;
+        }
+        let cards = self.zones.insert(more, json!([]));
+        for card in cards.iter().flat_map(|pile| pile.as_array()).flatten() {
+            self.put_in(source, card.clone());
+        }
+    }
+
+    /// Lay new cards in the empty places of an offer.
+    pub(super) fn op_refill(&mut self, step: &Value) -> Result<&'static str, String> {
+        let row = self.listed("offers", step)?;
+        self.fill_offer(&row);
+        Ok("next")
+    }
+
+    fn fill_offer(&mut self, row: &Value) {
+        let (pile, from) = (json_str(&row["pile"]), json_str(&row["from"]));
+        let cards = |run: &Self, zone: &str| -> Vec<Value> {
+            let held = run.zones.get(zone).and_then(Value::as_array);
+            held.cloned().unwrap_or_default()
+        };
+        let (mut held, mut supply) = (cards(self, &pile), cards(self, &from));
+        let came = card_offers::fill(row, &mut held, &mut supply);
+        self.zones.insert(pile.clone(), json!(held));
+        self.zones.insert(from.clone(), json!(supply));
+        for card in came {
+            match card_columns::down(&card) {
+                true => self.record_unseen(&from, &pile, &card),
+                false => self.record_zone(&from, &pile, &card),
+            }
+        }
+    }
+
+    /// Bring the offers in order that cards were taken from or put in.
+    pub(super) fn settle_offers(&mut self, piles: &[&str]) {
+        let found = card_offers::touched(&self.doc, &self.zones, piles);
+        let found: Vec<Value> = found.into_iter().cloned().collect();
+        for row in found {
+            let held = self.zones.get_mut(row["pile"].as_str().unwrap_or(""));
+            if let Some(held) = held.and_then(Value::as_array_mut) {
+                card_offers::uncover(&row, held);
+            }
+            if row["auto"] == true {
+                self.fill_offer(&row);
+            }
+        }
+    }
+
+    /// Check the list of cards a player built. It is refused with every reason, or a
+    /// copy of it is kept as it is now.
+    pub(super) fn op_register(&mut self, step: &Value) -> Result<&'static str, String> {
+        let row = self.listed("lists", step)?;
+        let actor = json_str(&self.top().map["actor"]);
+        self.ensure_actor(&actor);
+        let list = card_lists::built(&self.doc, &self.zones, &row, &actor);
+        let found = card_lists::issues(&self.live_doc(), &row, &list);
+        if !found.is_empty() {
+            let said: Vec<String> = found.into_iter().map(|issue| issue.text).collect();
+            return Err(said.join(". "));
+        }
+        if let Some(keep) = row["keep"].as_str() {
+            let key = piles::stored_key(&self.doc, &self.zones, keep, &actor);
+            self.zones.insert(key, json!(card_lists::kept(&list)));
         }
         Ok("next")
     }
 
     /// Refuse cards that were picked from another pile and still lie there.
-    fn lies_in(&self, pile: &str, rows: &[&Value]) -> Result<(), String> {
+    pub(super) fn lies_in(&self, pile: &str, rows: &[&Value]) -> Result<(), String> {
         let astray = |row: &&Value| card_moves::elsewhere(row, pile, &self.zones);
         match rows.iter().any(astray) {
             true => Err("That card lies in another pile".into()),
@@ -305,7 +522,7 @@ impl Runner {
     }
 
     /// Note that a card moved, without which card it was.
-    fn record_unseen(&mut self, from: &str, to: &str, card: &Value) {
+    pub(super) fn record_unseen(&mut self, from: &str, to: &str, card: &Value) {
         self.record_zone(from, to, card);
         if let Some(row) = self.mutations.last_mut() {
             row["before"] = json!("");
@@ -325,7 +542,7 @@ impl Runner {
         }
     }
 
-    fn put_in(&mut self, key: &str, card: Value) {
+    pub(super) fn put_in(&mut self, key: &str, card: Value) {
         let pile = self.zones.entry(key.to_string()).or_insert(json!([]));
         if let Some(pile) = pile.as_array_mut() {
             pile.push(card);

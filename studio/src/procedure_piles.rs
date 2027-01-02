@@ -322,6 +322,11 @@ pub(super) fn icon_options(doc: &Value) -> Vec<(String, String)> {
                 icons.entry(id.clone()).or_insert_with(|| pretty(id));
             }
         }
+        for side in rows(card, "sides") {
+            for (id, _) in side["icons"].as_object().into_iter().flatten() {
+                icons.entry(id.clone()).or_insert_with(|| pretty(id));
+            }
+        }
     }
     icons.into_iter().collect()
 }
@@ -1172,6 +1177,8 @@ pub(super) fn read_controls(
         ]);
         if !icons.is_empty() {
             readings.insert(1, ("icons".into(), "Symbol total".into()));
+            readings.insert(2, ("top".into(), "Symbol on the last card".into()));
+            readings.insert(3, ("joined".into(), "Cards joined by a symbol".into()));
         }
         let id = refer.to_string();
         let set = write.clone();
@@ -1184,14 +1191,17 @@ pub(super) fn read_controls(
             reading,
             move |s, reading| {
                 let mut node = json!({"ref":id, "reading":reading});
-                if reading == "icons" {
+                if matches!(reading, "icons" | "joined" | "top") {
                     node["at"] = json!(icon);
                 }
                 set(s, node);
             },
         ));
     }
-    if reading == "icons" && (refer.starts_with("zone.") || refer.starts_with("card.")) {
+    let read = reading.to_string();
+    if matches!(reading, "icons" | "joined" | "top")
+        && (refer.starts_with("zone.") || refer.starts_with("card."))
+    {
         let id = refer.to_string();
         panel = panel.child(choices(
             k,
@@ -1200,7 +1210,7 @@ pub(super) fn read_controls(
             &icons,
             source["at"].as_str().unwrap_or(""),
             move |s, icon| {
-                write(s, json!({"ref":id, "reading":"icons", "at":icon}));
+                write(s, json!({"ref":id, "reading":read, "at":icon}));
             },
         ));
     }

@@ -88,3 +88,53 @@ fn a_blank_book_deals_looks_and_turns_a_pile_over() {
     a.click("play-offer-change-a-hand-for-a-new-one");
     assert_eq!(pile(&a, "ada/hand").as_array().map(Vec::len), Some(5));
 }
+
+#[test]
+fn a_blank_book_drafts_cards_and_the_packs_go_round() {
+    let mut a = asking();
+    values(&mut a);
+    a.tab("play");
+    a.topic("deals");
+    a.words("play-tricks-suits", "Sun, Moon");
+    a.number("play-tricks-high", 9);
+    a.click("play-tricks-make");
+    by_keyboard(&mut a.0, "play-deals-draft");
+    open_action(&mut a, "draft-from-packs");
+    let steps = "w3-asking-draft-from-packs/steps";
+    press_on(&mut a.0, "engine-step-0");
+    a.number(&format!("{steps}/0/cards/first/number"), 2);
+    press_on(&mut a.0, "engine-step-1");
+    choose(&mut a.0, &format!("{steps}/1/pass"), "previous");
+    a.shot(1280, 1400, "/tmp/draft-step.png");
+    let doc = a.doc();
+    let rows = doc["procedures"].as_array().unwrap();
+    let row = rows.iter().find(|row| row["id"] == "draft-from-packs");
+    assert_eq!(
+        row.unwrap()["steps"][1],
+        json!({"op": "draft", "prompt": "Pick a card", "from": "pack", "to": "hand",
+            "pass": "previous"})
+    );
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
+
+    values(&mut a);
+    a.tab("play");
+    a.topic("try");
+    a.click("play-try-start");
+    a.click("play-try-seat-ada");
+    a.click("play-offer-draft-from-packs");
+    let seats = ["ada", "bo", "cy"];
+    for round in 0..2 {
+        for seat in seats {
+            a.click(&format!("play-try-seat-{seat}"));
+            let open = offers(&mut a);
+            let answer = open.iter().find(|key| key.contains("answer-"));
+            a.click(answer.unwrap_or_else(|| panic!("{seat} {round}: {open:?}")));
+            assert!(!told(&a).contains("Refused"), "{}", told(&a));
+        }
+    }
+    a.shot(1280, 1400, "/tmp/draft-table.png");
+    // The first pick is from a player's own pack, the last from the next player's.
+    assert_eq!(pile(&a, "ada/hand"), json!(["sun-1", "sun-4"]));
+    assert_eq!(pile(&a, "cy/hand"), json!(["sun-5", "sun-2"]));
+}

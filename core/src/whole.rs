@@ -44,6 +44,7 @@ pub const CLEAR: &[&str] = &[
     "gather",
     "select",
     "recheck",
+    "attach",
     "grade",
     "pay",
     "pot",

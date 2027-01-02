@@ -1,0 +1,1081 @@
+{
+ "id": "underhedge",
+ "name": "Underhedge",
+ "family": "blank",
+ "sheet": "written",
+ "notes": "A card game for two or more. An example of a deck that grows, a row to buy from, cards that stay in play and cards that climb on others.",
+ "voice": "",
+ "pool": false,
+ "hands": false,
+ "improvised": false,
+ "reactions": false,
+ "sanity": true,
+ "conditions": true,
+ "attributes": [
+  "STR",
+  "DEX",
+  "WIS",
+  "INT",
+  "CHA"
+ ],
+ "labels": {},
+ "wait": {
+  "idle": "The hedge rustles.",
+  "scene": "You hold still.",
+  "look": "You look around, inspecting everything in sight.",
+  "move": "You move on.",
+  "talk": "You speak, waiting on an answer.",
+  "take": "You reach for it.",
+  "examine": "You lean closer, reading what remains.",
+  "strike": "You wind up for the blow.",
+  "equip": "You settle the grip.",
+  "stow": "You stow it from hand.",
+  "cure": "You steady yourself.",
+  "resolve": "You take the blow.",
+  "use": "You set yourself to it.",
+  "react": "You answer the blow.",
+  "improvise": "You force the moment.",
+  "steal": "Quick hands.",
+  "listen": "You wait, listening."
+ },
+ "rules": {},
+ "rail": {
+  "play": "Play",
+  "you": "You",
+  "pack": "Pack",
+  "journal": "Journal",
+  "hands": null
+ },
+ "journal": [
+  "scenario",
+  "locations",
+  "evidence",
+  "enemies",
+  "gear",
+  "help"
+ ],
+ "book": {
+  "play": [
+   {
+    "id": "play-idea",
+    "kind": "rule",
+    "title": "Under the hedge",
+    "text": "You are one of the small folk, with a satchel of nuts and a bare patch of earth. Trade for plants and let your garden bloom. The first garden with 12 bloom ends the game and wins."
+   },
+   {
+    "id": "play-turn",
+    "kind": "rule",
+    "title": "Your turn",
+    "text": "You hold five cards. Crack nuts, trade, plant and let things climb as often as you can. You may rummage in your satchel once and turn the compost once. Then call it dusk and end your turn."
+   },
+   {
+    "id": "play-nuts",
+    "kind": "rule",
+    "title": "Nuts",
+    "text": "Crack the nut cards you hold to get nuts for this turn. What you have not spent at dusk is gone, but the cards come back to you later."
+   },
+   {
+    "id": "play-hedge",
+    "kind": "rule",
+    "title": "Trading",
+    "text": "Five cards always lie in the hedge, as long as there are any. What you take goes on your used cards, and the next card slides into the row. Each beehive in your garden makes everything 1 nut cheaper, down to nothing."
+   },
+   {
+    "id": "play-satchel",
+    "kind": "rule",
+    "title": "Your satchel",
+    "text": "At dusk your whole hand is used up and you draw five new cards. When the satchel is empty, the used cards are shuffled and go back into it, in the middle of a draw as well."
+   },
+   {
+    "id": "play-garden",
+    "kind": "rule",
+    "title": "The garden",
+    "text": "A planted card stays in your garden and is out of your satchel. Ivy and dog roses climb on a plant that already stands there, one on each plant, and their bloom counts with it."
+   },
+   {
+    "id": "play-compost",
+    "kind": "rule",
+    "title": "Compost",
+    "text": "A card on the compost is gone for good. Nettles are the first to go."
+   }
+  ],
+  "run": [
+   {
+    "id": "run-table",
+    "kind": "rule",
+    "title": "Setting the table",
+    "text": "Give each player one of the small folk. Two to four play best. The game needs no GM rulings, so the GM sets the scene and tells what the gardens look like."
+   },
+   {
+    "id": "run-change",
+    "kind": "rule",
+    "title": "Making it yours",
+    "text": "What a card costs, gives and blooms is on the Items and cards page, as marks on the card. The cards in the supply are on the same page. How much bloom ends the game is in Plant something and Let something climb."
+   },
+   {
+    "id": "run-learn",
+    "kind": "rule",
+    "title": "What to look at",
+    "text": "The hedge is an offer that fills itself. Trade with the hedge works out a price from what stands in your garden. Let something climb puts one card on another. Call it dusk draws from a satchel that refills itself."
+   }
+  ]
+ },
+ "layout": {
+  "player": {
+   "play": [
+    "scene",
+    "seen",
+    "actions",
+    "authored_resources",
+    "authored_actions"
+   ],
+   "hero": [
+    "sheet",
+    "conditions"
+   ],
+   "pack": [
+    "pack"
+   ],
+   "journal": [
+    "journal"
+   ],
+   "hands": [],
+   "off": [
+    "portrait",
+    "character_name"
+   ]
+  },
+  "gm": {
+   "scene": [
+    "narration",
+    "advance"
+   ],
+   "table": [
+    "sheet",
+    "readouts",
+    "combatants"
+   ],
+   "off": [
+    "portrait",
+    "character_name",
+    "authored_resources"
+   ]
+  }
+ },
+ "creation": {
+  "version": 1,
+  "title": "Character",
+  "summary": "One of the small folk in words: who they are, what they grow and why.",
+  "sections": [
+   {
+    "id": "identity",
+    "title": "Character",
+    "kind": "fields",
+    "fields": [
+     {
+      "key": "name",
+      "label": "Name",
+      "type": "text",
+      "required": true,
+      "says": "Name your character.",
+      "placeholder": "Your character's name"
+     },
+     {
+      "key": "concept",
+      "label": "Concept",
+      "type": "text",
+      "placeholder": "Who they are in a line"
+     },
+     {
+      "key": "background",
+      "label": "Background",
+      "type": "longtext",
+      "placeholder": "Where they come from and why they are here"
+     },
+     {
+      "key": "look",
+      "label": "Look",
+      "type": "longtext",
+      "placeholder": "What people notice first"
+     }
+    ]
+   },
+   {
+    "id": "traits",
+    "title": "Traits",
+    "kind": "list",
+    "key": "traits",
+    "min": 1,
+    "max": 6
+   },
+   {
+    "id": "drives",
+    "title": "Drives",
+    "kind": "list",
+    "key": "drives",
+    "min": 0,
+    "max": 3
+   },
+   {
+    "id": "gear",
+    "title": "Gear",
+    "kind": "list",
+    "key": "gear",
+    "min": 0,
+    "max": 12
+   }
+  ]
+ },
+ "procedures": {
+  "version": 1,
+  "binding_version": 2,
+  "revision": "underhedge-1",
+  "resources": [
+   {
+    "id": "nuts",
+    "label": "Nuts",
+    "min": 0,
+    "max": 99,
+    "initial": 0,
+    "owner": "personal"
+   }
+  ],
+  "derived": [
+   {
+    "id": "bloom",
+    "label": "Bloom",
+    "base": {
+     "ref": "zone.garden",
+     "reading": "icons",
+     "at": {
+      "lit": "bloom"
+     }
+    },
+    "shown": true
+   }
+  ],
+  "cards": [
+   {
+    "id": "hazelnut",
+    "label": "Hazelnut",
+    "text": "1 nut.",
+    "icons": {
+     "nuts": 1
+    }
+   },
+   {
+    "id": "nettle",
+    "label": "Nettle",
+    "text": "No use at all. Compost it.",
+    "icons": {
+     "weed": 1
+    }
+   },
+   {
+    "id": "acorn",
+    "label": "Acorn cache",
+    "text": "2 nuts.",
+    "icons": {
+     "price": 3,
+     "nuts": 2
+    }
+   },
+   {
+    "id": "chestnut",
+    "label": "Chestnut hoard",
+    "text": "3 nuts.",
+    "icons": {
+     "price": 5,
+     "nuts": 3
+    }
+   },
+   {
+    "id": "fern",
+    "label": "Fern",
+    "text": "1 bloom. Needs planting.",
+    "icons": {
+     "price": 2,
+     "bloom": 1,
+     "root": 1
+    }
+   },
+   {
+    "id": "foxglove",
+    "label": "Foxglove",
+    "text": "2 bloom. Needs planting.",
+    "icons": {
+     "price": 3,
+     "bloom": 2,
+     "root": 1
+    }
+   },
+   {
+    "id": "hawthorn",
+    "label": "Hawthorn",
+    "text": "4 bloom. Needs planting.",
+    "icons": {
+     "price": 5,
+     "bloom": 4,
+     "root": 1
+    }
+   },
+   {
+    "id": "hive",
+    "label": "Beehive",
+    "text": "1 bloom. While it stands, everything in the hedge costs you 1 nut less.",
+    "icons": {
+     "price": 4,
+     "bloom": 1,
+     "bees": 1,
+     "root": 1
+    }
+   },
+   {
+    "id": "ivy",
+    "label": "Ivy",
+    "text": "2 bloom. Climbs on a plant in your garden.",
+    "icons": {
+     "price": 2,
+     "bloom": 2,
+     "climbs": 1
+    }
+   },
+   {
+    "id": "rose",
+    "label": "Dog rose",
+    "text": "3 bloom. Climbs on a plant in your garden.",
+    "icons": {
+     "price": 4,
+     "bloom": 3,
+     "climbs": 1
+    }
+   }
+  ],
+  "zones": [
+   {
+    "id": "satchel",
+    "owner": "personal",
+    "visibility": "gm",
+    "initial": [
+     "hazelnut",
+     "hazelnut",
+     "hazelnut",
+     "hazelnut",
+     "hazelnut",
+     "hazelnut",
+     "hazelnut",
+     "nettle",
+     "nettle",
+     "nettle"
+    ]
+   },
+   {
+    "id": "hand",
+    "owner": "personal",
+    "visibility": "owner",
+    "initial": []
+   },
+   {
+    "id": "used",
+    "owner": "personal",
+    "visibility": "public",
+    "initial": []
+   },
+   {
+    "id": "garden",
+    "owner": "personal",
+    "visibility": "public",
+    "initial": []
+   },
+   {
+    "id": "hedge",
+    "owner": "shared",
+    "visibility": "public",
+    "initial": []
+   },
+   {
+    "id": "supply",
+    "owner": "shared",
+    "visibility": "gm",
+    "initial": [
+     "fern",
+     "fern",
+     "fern",
+     "foxglove",
+     "foxglove",
+     "foxglove",
+     "hawthorn",
+     "hawthorn",
+     "hawthorn",
+     "hive",
+     "hive",
+     "ivy",
+     "ivy",
+     "ivy",
+     "rose",
+     "rose",
+     "acorn",
+     "acorn",
+     "acorn",
+     "chestnut",
+     "chestnut"
+    ]
+   },
+   {
+    "id": "heap",
+    "owner": "shared",
+    "visibility": "public",
+    "initial": []
+   }
+  ],
+  "offers": [
+   {
+    "id": "hedge",
+    "label": "The hedge",
+    "pile": "hedge",
+    "from": "supply",
+    "size": 5,
+    "auto": true
+   }
+  ],
+  "in_play": [
+   {
+    "id": "gardens",
+    "label": "Gardens",
+    "piles": [
+     "garden"
+    ],
+    "joins": [
+     {
+      "id": "climbing",
+      "label": "Climbing",
+      "host": "root",
+      "card": "climbs",
+      "most": 1,
+      "shows": [
+       "bloom"
+      ]
+     }
+    ]
+   }
+  ],
+  "journeys": {
+   "version": 1,
+   "cards": {
+    "shuffled": [
+     "satchel",
+     "supply"
+    ],
+    "deals": [
+     {
+      "from": "satchel",
+      "to": "hand",
+      "count": 5
+     },
+     {
+      "from": "supply",
+      "to": "hedge",
+      "count": 5
+     }
+    ]
+   }
+  },
+  "turns": {
+   "phases": [
+    {
+     "id": "day",
+     "label": "Your day",
+     "who": "each"
+    }
+   ]
+  },
+  "procedures": [
+   {
+    "id": "rummage",
+    "label": "Rummage in the satchel",
+    "actor": "self",
+    "player_action": true,
+    "inputs": [],
+    "outputs": [
+     {
+      "name": "success",
+      "type": "boolean"
+     }
+    ],
+    "steps": [
+     {
+      "op": "set",
+      "name": "before",
+      "type": "number",
+      "value": {
+       "ref": "zone.hand",
+       "reading": "icons",
+       "at": {
+        "lit": "nuts"
+       }
+      }
+     },
+     {
+      "op": "send",
+      "cards": {
+       "first": {
+        "lit": 1
+       }
+      },
+      "from": "satchel",
+      "to": "hand",
+      "reshuffle_from": "used"
+     },
+     {
+      "op": "set",
+      "name": "success",
+      "type": "boolean",
+      "value": {
+       "calc": "gt",
+       "of": [
+        {
+         "ref": "zone.hand",
+         "reading": "icons",
+         "at": {
+          "lit": "nuts"
+         }
+        },
+        {
+         "ref": "before"
+        }
+       ]
+      }
+     }
+    ],
+    "available": {
+     "all": [
+      {
+       "calc": "lt",
+       "of": [
+        {
+         "done": [
+          "dusk"
+         ],
+         "since": "turn"
+        },
+        {
+         "lit": 1
+        }
+       ]
+      },
+      {
+       "calc": "lt",
+       "of": [
+        {
+         "done": [
+          "rummage"
+         ],
+         "since": "turn"
+        },
+        {
+         "lit": 1
+        }
+       ]
+      }
+     ]
+    },
+    "group": "Your turn"
+   },
+   {
+    "id": "crack",
+    "label": "Crack some nuts",
+    "actor": "self",
+    "player_action": true,
+    "inputs": [],
+    "outputs": [],
+    "steps": [
+     {
+      "op": "select",
+      "as": "cracked",
+      "prompt": "Which cards do you crack open?",
+      "from": "zone.hand",
+      "most": {
+       "ref": "zone.hand",
+       "reading": "count"
+      },
+      "where": {
+       "calc": "gt",
+       "of": [
+        {
+         "item": "icon.nuts"
+        },
+        {
+         "lit": 0
+        }
+       ]
+      },
+      "least": {
+       "lit": 1
+      }
+     },
+     {
+      "op": "adjust",
+      "resource": "nuts",
+      "amount": {
+       "picked": "cracked",
+       "do": "sum",
+       "of": {
+        "item": "icon.nuts"
+       }
+      }
+     },
+     {
+      "op": "send",
+      "cards": {
+       "picked": "cracked"
+      },
+      "from": "hand",
+      "to": "used"
+     }
+    ],
+    "available": {
+     "calc": "lt",
+     "of": [
+      {
+       "done": [
+        "dusk"
+       ],
+       "since": "turn"
+      },
+      {
+       "lit": 1
+      }
+     ]
+    },
+    "group": "Your turn",
+    "whole": true
+   },
+   {
+    "id": "trade",
+    "label": "Trade with the hedge",
+    "actor": "self",
+    "player_action": true,
+    "inputs": [],
+    "outputs": [],
+    "steps": [
+     {
+      "op": "select",
+      "as": "plant",
+      "prompt": "What do you take? Bees make it cheaper.",
+      "from": "zone.hedge",
+      "most": {
+       "lit": 1
+      },
+      "where": {
+       "calc": "lte",
+       "of": [
+        {
+         "calc": "max",
+         "of": [
+          {
+           "lit": 0
+          },
+          {
+           "calc": "sub",
+           "of": [
+            {
+             "item": "icon.price"
+            },
+            {
+             "ref": "zone.garden",
+             "reading": "icons",
+             "at": {
+              "lit": "bees"
+             }
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "ref": "resource.nuts"
+        }
+       ]
+      }
+     },
+     {
+      "op": "adjust",
+      "resource": "nuts",
+      "amount": {
+       "calc": "sub",
+       "of": [
+        {
+         "lit": 0
+        },
+        {
+         "calc": "max",
+         "of": [
+          {
+           "lit": 0
+          },
+          {
+           "calc": "sub",
+           "of": [
+            {
+             "picked": "plant",
+             "do": "sum",
+             "of": {
+              "item": "icon.price"
+             }
+            },
+            {
+             "ref": "zone.garden",
+             "reading": "icons",
+             "at": {
+              "lit": "bees"
+             }
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     },
+     {
+      "op": "send",
+      "cards": {
+       "picked": "plant"
+      },
+      "from": "hedge",
+      "to": "used"
+     }
+    ],
+    "available": {
+     "calc": "lt",
+     "of": [
+      {
+       "done": [
+        "dusk"
+       ],
+       "since": "turn"
+      },
+      {
+       "lit": 1
+      }
+     ]
+    },
+    "group": "Your turn",
+    "whole": true
+   },
+   {
+    "id": "plant",
+    "label": "Plant something",
+    "actor": "self",
+    "player_action": true,
+    "inputs": [],
+    "outputs": [],
+    "steps": [
+     {
+      "op": "select",
+      "as": "plant",
+      "prompt": "What goes into the ground?",
+      "from": "zone.hand",
+      "most": {
+       "lit": 1
+      },
+      "where": {
+       "calc": "gt",
+       "of": [
+        {
+         "item": "icon.root"
+        },
+        {
+         "lit": 0
+        }
+       ]
+      }
+     },
+     {
+      "op": "send",
+      "cards": {
+       "picked": "plant"
+      },
+      "from": "hand",
+      "to": "garden"
+     },
+     {
+      "op": "branch",
+      "when": {
+       "calc": "gte",
+       "of": [
+        {
+         "ref": "zone.garden",
+         "reading": "icons",
+         "at": {
+          "lit": "bloom"
+         }
+        },
+        {
+         "lit": 12
+        }
+       ]
+      },
+      "then": [
+       {
+        "op": "end",
+        "outcome": "A garden in full bloom"
+       }
+      ],
+      "else": []
+     }
+    ],
+    "available": {
+     "calc": "lt",
+     "of": [
+      {
+       "done": [
+        "dusk"
+       ],
+       "since": "turn"
+      },
+      {
+       "lit": 1
+      }
+     ]
+    },
+    "group": "The garden",
+    "whole": true
+   },
+   {
+    "id": "climb",
+    "label": "Let something climb",
+    "actor": "self",
+    "player_action": true,
+    "inputs": [],
+    "outputs": [],
+    "steps": [
+     {
+      "op": "select",
+      "as": "climber",
+      "prompt": "What climbs?",
+      "from": "zone.hand",
+      "most": {
+       "lit": 1
+      },
+      "where": {
+       "calc": "gt",
+       "of": [
+        {
+         "item": "icon.climbs"
+        },
+        {
+         "lit": 0
+        }
+       ]
+      }
+     },
+     {
+      "op": "select",
+      "as": "host",
+      "prompt": "What does it climb on?",
+      "from": "zone.garden",
+      "most": {
+       "lit": 1
+      },
+      "where": {
+       "calc": "gt",
+       "of": [
+        {
+         "item": "icon.root"
+        },
+        {
+         "lit": 0
+        }
+       ]
+      }
+     },
+     {
+      "op": "attach",
+      "cards": {
+       "picked": "climber"
+      },
+      "from": "hand",
+      "to": "garden",
+      "onto": {
+       "picked": "host"
+      },
+      "how": "climbing"
+     },
+     {
+      "op": "branch",
+      "when": {
+       "calc": "gte",
+       "of": [
+        {
+         "ref": "zone.garden",
+         "reading": "icons",
+         "at": {
+          "lit": "bloom"
+         }
+        },
+        {
+         "lit": 12
+        }
+       ]
+      },
+      "then": [
+       {
+        "op": "end",
+        "outcome": "A garden in full bloom"
+       }
+      ],
+      "else": []
+     }
+    ],
+    "available": {
+     "calc": "lt",
+     "of": [
+      {
+       "done": [
+        "dusk"
+       ],
+       "since": "turn"
+      },
+      {
+       "lit": 1
+      }
+     ]
+    },
+    "group": "The garden",
+    "whole": true
+   },
+   {
+    "id": "compost",
+    "label": "Turn the compost",
+    "actor": "self",
+    "player_action": true,
+    "inputs": [],
+    "outputs": [],
+    "steps": [
+     {
+      "op": "select",
+      "as": "rotten",
+      "prompt": "What do you never want to see again?",
+      "from": "zone.hand",
+      "most": {
+       "lit": 1
+      }
+     },
+     {
+      "op": "send",
+      "cards": {
+       "picked": "rotten"
+      },
+      "from": "hand",
+      "to": "heap"
+     }
+    ],
+    "available": {
+     "all": [
+      {
+       "calc": "lt",
+       "of": [
+        {
+         "done": [
+          "dusk"
+         ],
+         "since": "turn"
+        },
+        {
+         "lit": 1
+        }
+       ]
+      },
+      {
+       "calc": "lt",
+       "of": [
+        {
+         "done": [
+          "compost"
+         ],
+         "since": "turn"
+        },
+        {
+         "lit": 1
+        }
+       ]
+      }
+     ]
+    },
+    "group": "The garden",
+    "whole": true
+   },
+   {
+    "id": "dusk",
+    "label": "Call it dusk",
+    "actor": "self",
+    "player_action": true,
+    "inputs": [],
+    "outputs": [],
+    "steps": [
+     {
+      "op": "adjust",
+      "resource": "nuts",
+      "amount": {
+       "calc": "sub",
+       "of": [
+        {
+         "lit": 0
+        },
+        {
+         "ref": "resource.nuts"
+        }
+       ]
+      }
+     },
+     {
+      "op": "send",
+      "cards": {
+       "all": true
+      },
+      "from": "hand",
+      "to": "used"
+     },
+     {
+      "op": "send",
+      "cards": {
+       "first": {
+        "lit": 5
+       }
+      },
+      "from": "satchel",
+      "to": "hand",
+      "reshuffle_from": "used"
+     }
+    ],
+    "available": {
+     "calc": "lt",
+     "of": [
+      {
+       "done": [
+        "dusk"
+       ],
+       "since": "turn"
+      },
+      {
+       "lit": 1
+      }
+     ]
+    },
+    "group": "Your turn"
+   }
+  ],
+  "presents": {
+   "studio_piles": {
+    "satchel": "Satchel",
+    "hand": "Your hand",
+    "used": "Used cards",
+    "garden": "Garden",
+    "hedge": "The hedge",
+    "supply": "Deeper in the hedge",
+    "heap": "Compost"
+   }
+  }
+ }
+}

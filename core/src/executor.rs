@@ -12,14 +12,17 @@ mod boards;
 mod cards;
 mod commitments;
 mod contests;
+mod drafts;
 mod history;
 mod journey;
+mod parts;
 mod payments;
 mod questions;
 mod responses;
 mod scores;
 mod selection;
 mod spinners;
+mod ties;
 mod watch;
 
 mod body;
@@ -2670,7 +2673,16 @@ impl Runner {
             "board" => self.op_board(step),
             "seat" => self.op_seat(step),
             "trick" => self.op_trick(step),
+            "register" => self.op_register(step),
+            "draft" => self.op_draft(step),
+            "refill" => self.op_refill(step),
+            "perform" => self.op_perform(step),
+            "slide" => self.op_slide(step),
+            "pull" => self.op_pull(step),
+            "prove" => self.op_prove(step),
+            "shift" => self.op_shift(step),
             "send" => self.op_send(step),
+            "attach" => self.op_attach(step),
             "climb" => self.op_climb(step),
             "lay" => self.op_lay(step),
             "gather" => self.op_gather(step),
@@ -3420,8 +3432,11 @@ impl Runner {
         if table == "dice" {
             return crate::symbol_dice::faces_to_pick(self.dice.get(&actor), &row["shows"]);
         }
+        if crate::card_columns::each(&json!(table)) {
+            return self.column_answers(table, &actor);
+        }
         let cards = match table.split_once('.') {
-            Some(("zone", zone)) => Some(self.pile_ids(zone, &actor)),
+            Some(("zone", zone)) => Some(self.open_ids(zone, &actor)),
             Some(("trick", trick)) => Some(self.trick_cards(trick, &actor)),
             _ => None,
         };
@@ -4263,12 +4278,14 @@ impl Runner {
         let moved = moved.unwrap();
         let frame_source = source.unwrap_or("");
         self.record_zone(frame_source, &dest, &moved);
+        let arrived =
+            crate::card_ties::arrive(&self.doc, &self.zones, moved, (frame_source, &actor), &dest);
         self.zones
             .entry(dest_key)
             .or_insert_with(|| json!([]))
             .as_array_mut()
             .unwrap()
-            .push(moved);
+            .extend(arrived);
         Ok("next")
     }
 

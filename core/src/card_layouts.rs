@@ -473,7 +473,7 @@ fn step_faults(document: &Value, steps: &Value, path: &str, out: &mut Faults) {
                 out.push((format!("{at}.of"), "choose one from the Groups page"));
             }
         }
-        if !step["pass"].is_null() && !step["pass"].is_boolean() {
+        if step["op"] == "climb" && !step["pass"].is_null() && !step["pass"].is_boolean() {
             out.push((format!("{at}.pass"), "say yes or no"));
         }
         for key in ["steps", "then", "else"] {

@@ -11,13 +11,27 @@ use serde_json::{json, Value};
 use crate::card_layouts::rows;
 use crate::piles::{card_id, zone_meta};
 
-pub const KEYS: [&str; 7] = ["cards", "from", "to", "seat", "at", "beside", "turned"];
+pub const KEYS: [&str; 11] = [
+    "cards",
+    "from",
+    "to",
+    "seat",
+    "at",
+    "beside",
+    "turned",
+    "down",
+    "copy",
+    "reshuffle_from",
+    "in_order",
+];
 /// Where in the pile the cards go.
 pub const AT: [&str; 4] = ["last", "next", "before", "after"];
 /// Whose pile they go to, when each player has one.
-pub const SEATS: [&str; 5] = ["target", "next", "previous", "others", "everyone"];
+pub const SEATS: [&str; 6] = ["target", "next", "previous", "others", "everyone", "owner"];
 /// What play wrote on a card that lay on the table, which it does not take along.
-const PLAYED: [&str; 4] = ["by", "group", "shape", "passed"];
+const PLAYED: [&str; 8] = [
+    "by", "group", "shape", "passed", "down", "join", "side", "slot",
+];
 
 /// A card as it leaves the table.
 pub fn plain(mut card: Value) -> Value {
@@ -99,6 +113,7 @@ pub fn take(pile: &mut Vec<Value>, picked: &[&Value]) -> Result<Vec<Value>, Stri
             }
             let same: Vec<usize> = (0..pile.len())
                 .filter(|place| card_id(&pile[*place]) == named(row).1)
+                .filter(|place| crate::card_ties::same(row, &pile[*place]))
                 .collect();
             let own = same.get(copy_of(row)).copied();
             let free = |place: &usize| !places.contains(&Some(*place));
@@ -142,7 +157,7 @@ pub fn put(pile: &mut Vec<Value>, cards: Vec<Value>, at: &str, beside: &str) -> 
     Ok(())
 }
 
-/// Every step that sends cards, with where it stands in the document.
+/// Every step that moves several cards or looks at them, with where it stands in the document.
 fn steps(document: &Value) -> Vec<(String, &Value)> {
     fn look<'a>(steps: &'a Value, path: &str, found: &mut Vec<(String, &'a Value)>) {
         for (index, step) in steps.as_array().into_iter().flatten().enumerate() {
@@ -150,7 +165,12 @@ fn steps(document: &Value) -> Vec<(String, &Value)> {
             for key in ["steps", "then", "else"] {
                 look(&step[key], &format!("{at}.{key}"), found);
             }
-            if step["op"] == "send" {
+            if [
+                "send", "attach", "draft", "perform", "slide", "pull", "prove",
+            ]
+            .iter()
+            .any(|op| step["op"] == *op)
+            {
                 found.push((at, step));
             }
         }
@@ -178,8 +198,18 @@ pub fn piles(document: &Value) -> Vec<Value> {
 pub fn faults(document: &Value) -> Vec<(String, &'static str)> {
     let steps = steps(document).into_iter();
     let wrong = steps.flat_map(|(at, step)| {
-        let found = step_faults(document, step).into_iter();
-        found.map(move |(key, text)| (format!("{at}.{key}"), text))
+        let found = match step["op"].as_str() {
+            Some("send") => step_faults(document, step),
+            Some("draft") => crate::card_drafts::step_faults(document, step),
+            Some("perform") => crate::card_parts::step_faults(document, step),
+            Some("slide") => crate::card_slots::step_faults(document, step),
+            Some("pull") => crate::card_pulls::step_faults(document, step),
+            Some("prove") => crate::card_proofs::step_faults(document, step),
+            _ => vec![],
+        };
+        found
+            .into_iter()
+            .map(move |(key, text)| (format!("{at}.{key}"), text))
     });
     wrong.collect()
 }
@@ -194,7 +224,7 @@ fn step_faults(document: &Value, step: &Value) -> Vec<(&'static str, &'static st
         }
     }
     let cards = &step["cards"];
-    let ways = ["picked", "first", "all"]
+    let ways = ["picked", "first", "all", "matching"]
         .iter()
         .filter(|way| !cards[**way].is_null());
     if ways.count() != 1 {
@@ -221,6 +251,15 @@ fn step_faults(document: &Value, step: &Value) -> Vec<(&'static str, &'static st
             out.push(("from", "deal from a pile that everyone shares"));
         }
     }
+    let refill = &step["reshuffle_from"];
+    if !refill.is_null() {
+        if pile("reshuffle_from").is_none() || refill == &step["from"] {
+            out.push(("reshuffle_from", "choose another pile this book has"));
+        }
+        if cards["first"].is_null() {
+            out.push(("cards", "only the next few cards can run out"));
+        }
+    }
     let at = &step["at"];
     if !at.is_null() && !at.as_str().is_some_and(|at| AT.contains(&at)) {
         out.push(("at", "choose where in the pile the cards go"));
@@ -228,8 +267,17 @@ fn step_faults(document: &Value, step: &Value) -> Vec<(&'static str, &'static st
     if (at == "before" || at == "after") && step["beside"].is_null() {
         out.push(("beside", "choose the card to put them beside"));
     }
-    if !step["turned"].is_null() && !step["turned"].is_boolean() {
-        out.push(("turned", "say yes or no"));
+    for key in ["turned", "down", "copy", "in_order"] {
+        if !step[key].is_null() && !step[key].is_boolean() {
+            out.push((key, "say yes or no"));
+        }
+    }
+    let shared = |zone: &Value| !crate::piles::personal(zone) && zone["visibility"] != "gm";
+    if step["down"] == true && !pile("to").is_some_and(shared) {
+        out.push((
+            "down",
+            "lay cards face down in a pile that everyone can see",
+        ));
     }
     out
 }
@@ -335,12 +383,102 @@ mod tests {
         assert_eq!(plain(worn.clone()), worn);
     }
 
+    const WOOD: [&str; 6] = ["ash", "birch", "cedar", "dogwood", "elm", "hazel"];
+
+    /// A table of two players, played the way their own programs play it.
+    struct Seats {
+        host: crate::native_host::NativeHost,
+        path: String,
+        tokens: std::collections::BTreeMap<&'static str, Value>,
+        said: i64,
+    }
+
+    impl Seats {
+        fn open(name: &str, steps: Value) -> Seats {
+            let name = format!("enedi-{name}-{}.sqlite", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            let path = path.to_str().unwrap().to_string();
+            let _ = std::fs::remove_file(&path);
+            let cards = WOOD.map(|id| json!({"id": id, "label": id.to_uppercase()}));
+            let own = |id: &str| json!({"id": id, "owner": "personal", "visibility": "owner"});
+            let campaign = json!({"id": "t", "seats": ["ada", "bo"], "document": {
+                "version": 1, "cards": cards, "journeys": {"version": 1},
+                "procedures": [{"id": "go", "label": "Go", "player_action": true, "steps": steps}],
+                "zones": [
+                    {"id": "stock", "owner": "shared", "visibility": "gm", "initial": WOOD},
+                    own("hand"), own("eyes")]}});
+            let host = crate::native_host::NativeHost::open(&path, "t", campaign).unwrap();
+            host.request(json!({"op": "tokens", "host_token": "h", "guest_token": "g"}))
+                .unwrap();
+            let mut table = Seats {
+                host,
+                path,
+                tokens: Default::default(),
+                said: 0,
+            };
+            for seat in ["ada", "bo"] {
+                let said = table.ask(seat, json!({"op": "join", "token": "g"}));
+                table.tokens.insert(seat, said["connection_token"].clone());
+            }
+            table
+        }
+
+        /// What one seat is sent back.
+        fn ask(&self, seat: &str, mut request: Value) -> Value {
+            request["connection_token"] = json!(self.tokens.get(seat));
+            request["connection_id"] = json!(seat);
+            request["seat"] = json!(seat);
+            let said = self.host.client_request(request).unwrap();
+            assert_eq!(said["ok"], true, "{said}");
+            said
+        }
+
+        fn play(&mut self, seat: &str, mut command: Value) -> Value {
+            self.said += 1;
+            command["schema"] = json!(1);
+            command["id"] = json!(format!("c{}", self.said));
+            command["actor"] = json!(seat);
+            if command["type"] == "answer" {
+                command["decision"] = self.kept()["pending"]["decision"].clone();
+            }
+            self.ask(seat, json!({"op": "submit", "command": command}))
+        }
+
+        fn kept(&self) -> Value {
+            self.host.table()["campaigns"]["t"].clone()
+        }
+
+        fn sees(&self, seat: &str) -> Vec<&'static str> {
+            named(self.ask(seat, json!({"op": "view"})))
+        }
+    }
+
+    impl Drop for Seats {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    /// The cards that are named anywhere but in the book, which every player has.
+    fn named(mut said: Value) -> Vec<&'static str> {
+        fn written(value: &mut Value) {
+            match value {
+                Value::Object(map) => {
+                    map.remove("document");
+                    map.values_mut().for_each(written);
+                }
+                Value::Array(rows) => rows.iter_mut().for_each(written),
+                _ => {}
+            }
+        }
+        written(&mut said);
+        let said = said.to_string();
+        let found = WOOD.into_iter().filter(|card| said.contains(card));
+        found.collect()
+    }
+
     #[test]
     fn what_somebody_looks_at_and_keeps_is_in_nothing_another_seat_is_sent() {
-        let name = format!("enedi-look-{}.sqlite", std::process::id());
-        let path = std::env::temp_dir().join(name);
-        let path = path.to_str().unwrap();
-        let _ = std::fs::remove_file(path);
         let send = |cards: Value, from: &str, to: &str| json!({"op": "send", "cards": cards, "from": from, "to": to});
         let pick = |name: &str| {
             json!({"op": "select", "as": name, "prompt": "Pick", "from": "zone.eyes",
@@ -353,73 +491,42 @@ mod tests {
             pick("back"),
             send(json!({"picked": "back"}), "eyes", "stock"),
         ]);
-        let ids = ["ash", "birch", "cedar", "dogwood"];
-        let cards = ids.map(|id| json!({"id": id, "label": id.to_uppercase()}));
-        let campaign = json!({"id": "t", "seats": ["ada", "bo"], "document": {
-            "version": 1, "cards": cards, "journeys": {"version": 1},
-            "procedures": [{"id": "look", "label": "Look", "player_action": true, "steps": steps}],
-            "zones": [
-                {"id": "stock", "owner": "shared", "visibility": "gm", "initial": ids},
-                {"id": "hand", "owner": "personal", "visibility": "owner"},
-                {"id": "eyes", "owner": "personal", "visibility": "owner"}]}});
-        let host = crate::native_host::NativeHost::open(path, "t", campaign).unwrap();
-        host.request(json!({"op": "tokens", "host_token": "h", "guest_token": "g"}))
-            .unwrap();
-        let ask = |seat: &str, mut request: Value, token: &Value| {
-            request["connection_token"] = token.clone();
-            request["connection_id"] = json!(seat);
-            request["seat"] = json!(seat);
-            host.client_request(request).unwrap()
-        };
-        let joined = |seat| {
-            ask(seat, json!({"op": "join", "token": "g"}), &Value::Null)["connection_token"].clone()
-        };
-        let (ada, bo) = (joined("ada"), joined("bo"));
-        let command = |id: &str, more: Value| {
-            let mut command = json!({"schema": 1, "id": id, "actor": "ada"});
-            for (key, value) in more.as_object().unwrap() {
-                command[key] = value.clone();
-            }
-            json!({"op": "submit", "command": command})
-        };
-        let said = ask(
-            "ada",
-            command("c1", json!({"type": "play", "procedure": "look"})),
-            &ada,
-        );
-        assert_eq!(said["ok"], true, "{said}");
-        let pause = || host.table()["campaigns"]["t"]["pending"]["decision"].clone();
-        let sent = |seat: &str, token: &Value| {
-            let mut said = ask(seat, json!({"op": "view"}), token);
-            assert_eq!(said["ok"], true, "{said}");
-            written(&mut said);
-            said.to_string()
-        };
-        assert!(sent("ada", &ada).contains("birch"));
-        for (id, card) in [("c2", "birch"), ("c3", "cedar")] {
-            let seen = sent("bo", &bo);
-            assert!(ids.iter().all(|card| !seen.contains(card)), "{seen}");
-            let choice = json!({"type": "answer", "decision": pause(),
-                "choice": {"picked": [{"id": card}]}});
-            let said = ask("ada", command(id, choice), &ada);
-            assert_eq!(said["ok"], true, "{said}");
+        let mut table = Seats::open("look", steps);
+        table.play("ada", json!({"type": "play", "procedure": "go"}));
+        assert!(table.sees("ada").contains(&"birch"));
+        for card in ["birch", "cedar"] {
+            assert!(table.sees("bo").is_empty(), "{:?}", table.sees("bo"));
+            let choice = json!({"picked": [{"id": card}]});
+            table.play("ada", json!({"type": "answer", "choice": choice}));
         }
-        let seen = sent("bo", &bo);
-        assert!(ids.iter().all(|card| !seen.contains(card)), "{seen}");
-        let hand = host.table()["campaigns"]["t"]["session"]["zones"]["ada/hand"].clone();
-        assert_eq!(hand, json!(["birch"]));
-        let _ = std::fs::remove_file(path);
+        assert!(table.sees("bo").is_empty(), "{:?}", table.sees("bo"));
+        assert_eq!(
+            table.kept()["session"]["zones"]["ada/hand"],
+            json!(["birch"])
+        );
     }
 
-    /// Take out the book itself, which every player has.
-    fn written(value: &mut Value) {
-        match value {
-            Value::Object(map) => {
-                map.remove("document");
-                map.values_mut().for_each(written);
-            }
-            Value::Array(rows) => rows.iter_mut().for_each(written),
-            _ => {}
-        }
+    #[test]
+    fn a_pick_in_a_draft_is_in_nothing_another_seat_is_sent() {
+        let steps = json!([
+            {"op": "send", "cards": {"first": {"lit": 2}}, "from": "stock", "to": "eyes",
+                "seat": "everyone"},
+            {"op": "draft", "prompt": "Take one", "from": "eyes", "to": "hand"},
+        ]);
+        let mut table = Seats::open("draft", steps);
+        table.play("ada", json!({"type": "play", "procedure": "go"}));
+        let (ada, bo) = (table.sees("ada"), table.sees("bo"));
+        assert_eq!((ada.len(), bo.len()), (2, 2), "{ada:?} {bo:?}");
+        assert!(ada.iter().all(|card| !bo.contains(card)));
+        let choice = json!({"option": ada[0], "actor": "ada"});
+        let said = table.play("ada", json!({"type": "answer", "choice": choice}));
+        assert_eq!(named(said), ada);
+        assert_eq!(table.sees("bo"), bo);
+        // When the packs have gone round, each has seen one card of the other.
+        let choice = json!({"option": bo[0], "actor": "bo"});
+        let said = named(table.play("bo", json!({"type": "answer", "choice": choice})));
+        assert!(!said.contains(&ada[0]), "{said:?}");
+        assert!(!table.sees("bo").contains(&ada[0]));
+        assert!(!table.sees("ada").contains(&bo[0]));
     }
 }

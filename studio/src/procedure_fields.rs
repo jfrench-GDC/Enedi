@@ -120,6 +120,15 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("exhaust", "Exhaust a card"),
     ("ready", "Ready a card"),
     ("send", "Send cards to a pile"),
+    ("attach", "Put a card with another in play"),
+    ("shift", "Move a card between columns"),
+    ("register", "Check a list a player built"),
+    ("perform", "Use a part of each card"),
+    ("slide", "Move cards along a line"),
+    ("pull", "Draw with bonus cards"),
+    ("prove", "Prove nobody can beat these cards"),
+    ("draft", "Draft cards from packs"),
+    ("refill", "Fill an offer again"),
     ("trick", "Play a card to a trick"),
     ("climb", "Play cards in a climb, or pass"),
     ("lay", "Lay cards down in a group"),
@@ -151,6 +160,7 @@ const ANSWERS: &[(&str, &str)] = &[
     ("boolean", "Yes or no"),
     ("number", "A number"),
     ("card", "A card in a pile"),
+    ("entity", "A pile to move a card to"),
     ("face", "A face of their own dice"),
     ("text", "The player's own words"),
 ];
@@ -302,6 +312,118 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             ),
             entry!("beside", "Which card", Special),
             entry!("turned", "Turn their order round", Flag(false)),
+            entry!("down", "Lay them face down", Flag(false)),
+            entry!("copy", "Put copies there and leave the cards", Flag(false)),
+            entry!(
+                "reshuffle_from",
+                "When it runs out, go on with",
+                Pick(Of::Zones)
+            ),
+            entry!(
+                "in_order",
+                "Turn that pile over without a shuffle",
+                Flag(false)
+            ),
+        ],
+        "attach" => &[
+            entry!("cards", "Which cards", Special),
+            entry!("from", "Take them from", Pick(Of::Zones)),
+            entry!("to", "The other card is in", Pick(Of::Zones)),
+            entry!("onto", "The other card", Special),
+            entry!("how", "How they lie", Special),
+            entry!("side", "Side that shows", Special),
+        ],
+        "shift" => &[
+            entry!("card", "Card to move", Special),
+            entry!("to", "Where to", Special),
+        ],
+        "register" => &[entry!("of", "Which list", Special)],
+        "draft" => &[
+            entry!("prompt", "Words the players see", Words),
+            entry!("from", "The packs are in", Pick(Of::Zones)),
+            entry!("to", "What they pick goes to", Pick(Of::Zones)),
+            entry!("again", "Let go of earlier picks each round", Flag(false)),
+            entry!("picks", "Cards to pick each round", Whole(1, 12, 1)),
+            entry!(
+                "rounds",
+                "Most rounds (empty until the packs are gone)",
+                Maybe(1, 99)
+            ),
+            entry!(
+                "pass",
+                "Pass the packs to",
+                First(&[
+                    ("next", "The next player"),
+                    ("previous", "The player before")
+                ])
+            ),
+            entry!(
+                "change",
+                "A pick can be changed until it is locked in",
+                Flag(false)
+            ),
+            entry!("left", "Put what is left in", Pick(Of::Zones)),
+        ],
+        "refill" => &[entry!("of", "Which offer", Special)],
+        "perform" => &[
+            entry!("cards", "Which cards", Special),
+            entry!("prompt", "Words the player sees", Words),
+            entry!("from", "The cards are in", Pick(Of::Zones)),
+            entry!("to", "Used cards go to", Pick(Of::Zones)),
+            entry!("differ", "Use each part once", Flag(false)),
+            entry!(
+                "instead",
+                "Instead of any part",
+                PickOr(Of::Procedures, "Nothing")
+            ),
+            entry!("skip", "The player may stop early", Flag(false)),
+        ],
+        "slide" => &[
+            entry!("of", "Which line", Special),
+            entry!("card", "Put in this card", Special),
+            entry!("from", "Take it from", Pick(Of::Zones)),
+            entry!("at", "At place", Special),
+            entry!(
+                "way",
+                "Which way cards move",
+                First(&[("up", "To higher places"), ("down", "To lower places")])
+            ),
+            entry!("by", "How many places", Special),
+            entry!("as", "Name of how many left the line", Name),
+        ],
+        "pull" => &[
+            entry!("from", "Draw from", Pick(Of::Zones)),
+            entry!("to", "Lay them in", Pick(Of::Zones)),
+            entry!("count", "How many", Special),
+            entry!("more", "Draw another for each", Special),
+            entry!("stop", "Stop at the first", Special),
+            entry!(
+                "empty",
+                "When no card is left",
+                One(&[
+                    ("stop", "Go on with what was drawn"),
+                    ("refuse", "The action cannot be done"),
+                    ("reshuffle", "Shuffle a pile into it"),
+                ])
+            ),
+            entry!("reshuffle_from", "Shuffle back in", Pick(Of::Zones)),
+            entry!("as", "Name of the cards", Name),
+        ],
+        "prove" => &[
+            entry!("pile", "Cards each player lays in", Pick(Of::Zones)),
+            entry!(
+                "against",
+                "Against",
+                First(&[
+                    ("next", "The next player"),
+                    ("target", "The selected player")
+                ])
+            ),
+            entry!("size", "Cards in a full set", Whole(1, 5, 3)),
+            entry!("groups", "Shapes, the best first", Special),
+            entry!("rank", "Then the highest total of", Special),
+            entry!("ties", "An equal set beats it too", Flag(false)),
+            entry!("as", "Name of the answer", Name),
         ],
         "climb" => &[
             entry!("of", "Which climb", Special),
@@ -414,6 +536,12 @@ fn matters(step: &Value, key: &str) -> bool {
         ("respond" | "affect", _) => answers::matters(step, key),
         ("token_draw", "refill") => step["empty"] == "refill",
         ("place", "as") => step["new"] == true,
+        ("send", "reshuffle_from") => !step["cards"]["first"].is_null(),
+        ("draft", "picks") => step["again"] != true,
+        ("slide", "from" | "at") => !step["card"].is_null(),
+        ("slide", "by") => step["card"].is_null(),
+        ("pull", "reshuffle_from") => step["empty"] == "reshuffle",
+        ("send", "in_order") => !step["reshuffle_from"].is_null(),
         ("send", "beside") => matches!(through(step, "at"), "before" | "after"),
         ("climb", "cards") => step["pass"] != true,
         ("amend", "as") => false,
@@ -571,6 +699,40 @@ pub(super) fn fresh(
         "branch" => json!({"op":"branch", "when":literal("boolean",0), "then":[], "else":[]}),
         "repeat" => json!({"op":"repeat", "max":2, "steps":[]}),
         "turn" => json!({"op":"turn", "do":"again"}),
+        "shift" => json!({"op":"shift", "card":{"ref":""}, "to":{"ref":""}}),
+        "attach" => {
+            let areas = doc.get("in_play").and_then(Value::as_array);
+            let row = areas
+                .and_then(|rows| rows.first())
+                .cloned()
+                .unwrap_or_default();
+            json!({"op":"attach", "cards":{"picked":""}, "from":zone,
+                "to":row["piles"][0].as_str().unwrap_or(""), "onto":{"picked":""},
+                "how":row["joins"][0]["id"].as_str().unwrap_or("")})
+        }
+        "register" => json!({"op":"register", "of":first("lists")}),
+        "draft" => json!({"op":"draft", "prompt":"Pick a card", "from":zone, "to":other}),
+        "refill" => json!({"op":"refill", "of":first("offers")}),
+        "perform" => {
+            json!({"op":"perform", "cards":{"picked":""}, "from":zone, "to":other, "differ":true})
+        }
+        "slide" => {
+            json!({"op":"slide", "of":first("offers"), "from":zone, "at":literal("number",1),
+                "by":literal("number",1), "as":name})
+        }
+        "pull" => {
+            json!({"op":"pull", "as":name, "from":zone, "to":other, "count":literal("number",1),
+                "empty":"stop"})
+        }
+        "prove" => {
+            let shapes = doc
+                .get("groups")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten();
+            let shapes: Vec<&Value> = shapes.map(|row| &row["id"]).collect();
+            json!({"op":"prove", "as":name, "pile":zone, "size":3, "groups":shapes, "rank":""})
+        }
         "send" => {
             json!({"op":"send", "cards":{"first":literal("number",1)}, "from":zone, "to":other})
         }
@@ -683,11 +845,12 @@ pub(super) fn answer_with(step: &mut serde_json::Map<String, Value>, kind: &str,
     let was = step.get("type").and_then(Value::as_str);
     let was = was.unwrap_or("boolean").to_owned();
     let was = was.as_str();
-    let listed = |kind: &str| matches!(kind, "card" | "face" | "text");
+    let listed = |kind: &str| matches!(kind, "card" | "face" | "text" | "entity");
     if was != kind && (listed(was) || listed(kind)) {
         let options = match kind {
             "card" => json!([{"id": "any", "each": format!("zone.{pile}")}]),
             "face" => json!([{"id": "any", "each": "dice"}]),
+            "entity" => json!([{"id": "any", "each": "onto."}]),
             _ => json!([{"id": "accept", "label": "Accept", "value": true},
                         {"id": "refuse", "label": "Refuse", "value": false}]),
         };
@@ -698,6 +861,7 @@ pub(super) fn answer_with(step: &mut serde_json::Map<String, Value>, kind: &str,
     let ask = |kind: &str| match kind {
         "text" => "What do you say?",
         "card" => "Which card?",
+        "entity" => "Where to?",
         "face" => "Which face?",
         "number" => "How many?",
         _ => "Accept or refuse?",
@@ -1453,9 +1617,23 @@ impl Editor<'_> {
             }
             ("board", "do") => self.on_board(site, step, known),
             ("turn", "do") => self.turn_does(site, step, label),
-            ("climb" | "lay", "of") => self.played_in(site, step, label),
-            ("climb" | "lay", "cards") => self.picked_cards(site, step, label, known),
+            ("climb" | "lay" | "register" | "refill" | "slide", "of") => {
+                self.played_in(site, step, label)
+            }
+            ("attach", "cards") => self.picked_cards(site, step, label, known),
+            ("attach", "onto") => self.put_with(site, step, label, known),
+            ("attach", "how") => self.put_how(site, step, label),
+            ("attach", "side") => self.put_side(site, step, label),
+            ("climb" | "lay" | "perform", "cards") => self.picked_cards(site, step, label, known),
             ("lay", "onto") => self.onto(site, step, label, known),
+            ("slide", "card") => self.slid_card(site, step, label, known),
+            ("slide", "at" | "by") | ("pull", "count") => {
+                self.how_many(site, step, key, label, known)
+            }
+            ("pull", "more" | "stop") | ("prove", "rank") => self.card_mark(site, step, key, label),
+            ("prove", "groups") => self.ranked_shapes(site, step, label),
+            ("shift", "card") => self.moved_card(site, step, label, known),
+            ("shift", "to") => self.moved_to(site, step, label, known),
             ("send", "cards") => self.sent_cards(site, step, label, known),
             ("send", "seat") => self.sent_to(site, step, label, known),
             ("send", "beside") => self.beside(site, step, label, known),
@@ -1805,6 +1983,8 @@ impl Editor<'_> {
                     option["each"].as_str().unwrap_or(""),
                     move |s, id| place.put(s, "each", json!(id)),
                 ));
+            } else if kind == "entity" && !option["each"].is_null() {
+                panel = panel.child(self.goes_to(&at, option, known));
             } else if kind == "face" && !option["each"].is_null() {
                 panel = panel.child(self.shows(&at, option));
             }
@@ -1887,7 +2067,7 @@ impl Editor<'_> {
             .find(|id| !used.contains(id.as_str()))
             .unwrap_or_default();
         // One list of a character's own dice covers them all.
-        if kind == "face" {
+        if kind == "face" || kind == "entity" {
             return panel.key(site.key("options"));
         }
         let place = site.clone();
@@ -2304,6 +2484,9 @@ mod tests {
                 | "contest"
                 | "grade"
                 | "spin"
+                | "slide"
+                | "pull"
+                | "prove"
                 | "pay"
         )
     }

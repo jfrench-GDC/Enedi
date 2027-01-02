@@ -82,7 +82,16 @@ pub const OPS: &[&str] = &[
     "board",
     "seat",
     "trick",
+    "register",
+    "draft",
+    "refill",
+    "perform",
+    "slide",
+    "pull",
+    "prove",
+    "shift",
     "send",
+    "attach",
     "climb",
     "lay",
     "gather",
@@ -115,7 +124,7 @@ const READINGS: &[&str] = &[
     "height",
     "symbols",
 ];
-const PILE_READINGS: &[&str] = &["count", "digest", "icons", "ungrounded"];
+const PILE_READINGS: &[&str] = &["count", "digest", "icons", "joined", "top", "ungrounded"];
 const DOC_KEYS: &[&str] = &[
     "version",
     "binding_version",
@@ -152,6 +161,10 @@ const DOC_KEYS: &[&str] = &[
     "groups",
     "climbs",
     "layouts",
+    "columns",
+    "lists",
+    "in_play",
+    "offers",
 ];
 const PROC_KEYS: &[&str] = &[
     "id",
@@ -510,7 +523,9 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         unknown(
             map,
             &path,
-            &["id", "label", "icons", "cites", "gap", "text", "plays"],
+            &[
+                "id", "label", "icons", "cites", "gap", "text", "plays", "of", "needs", "sides",
+            ],
             &mut diags,
         );
         ident(row.get("id"), &format!("{path}.id"), &mut diags);
@@ -607,6 +622,15 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             known.insert(id.to_string(), row);
         }
     }
+    for (at, text) in crate::card_ties::faults(document) {
+        diags.push(diag(&at, &text));
+    }
+    for (at, text) in crate::card_offers::faults(document) {
+        diags.push(diag(&at, &text));
+    }
+    for (at, text) in crate::card_lists::faults(document) {
+        diags.push(diag(&at, &text));
+    }
     let boards = crate::boards::play::faults(document).into_iter();
     for (at, text) in boards.chain(crate::boards::play::step_faults(document)) {
         diags.push(diag(&at, &text));
@@ -623,6 +647,8 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
     let tricks = crate::card_play::faults(document).into_iter();
     let tricks = tricks.chain(crate::card_layouts::faults(document));
     let tricks = tricks.chain(crate::card_moves::faults(document));
+    let tricks = tricks.chain(crate::card_columns::faults(document));
+    let tricks = tricks.chain(crate::card_parts::faults(document));
     for (at, text) in tricks.chain(crate::turns::step_faults(document)) {
         diags.push(diag(&at, text));
     }
@@ -934,6 +960,9 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             &tracks,
         );
         refuse_sum_without_difficulty(proc, &format!("{path}.steps"), &mut diags);
+        // A card's part can play any action the cards name.
+        let parts = crate::card_parts::played(document, &proc["steps"]).into_iter();
+        proc_calls.extend(parts.map(|id| (id, true)));
         calls.insert(pid, proc_calls);
         for (field, text) in crate::whole::faults(&proc["whole"]) {
             diags.push(diag(&format!("{path}.{field}"), &text));
@@ -1442,6 +1471,16 @@ fn walk_steps(
                                 "an answer for each card in a pile names a pile and gives a card",
                             ));
                         }
+                    } else if table.is_some_and(crate::card_columns::each) {
+                        // The book's columns are checked as a whole.
+                        let card = text_of(&option["each"]);
+                        let card = card.strip_prefix("onto.");
+                        if card.is_some_and(|id| env.get(id).is_none_or(|kind| kind != "card")) {
+                            diags.push(diag(
+                                &format!("{at}.options.{n}.each"),
+                                "choose an earlier card",
+                            ));
+                        }
                     } else if table.is_some_and(crate::card_play::each) {
                         // The book's tricks are checked as a whole.
                     } else if let Some(table) = table {
@@ -1926,11 +1965,24 @@ fn walk_steps(
                     }
                 }
             }
+            "attach" => {
+                for key in ["cards", "onto"] {
+                    let name = text_of(&step[key]["picked"]);
+                    let kind = env.get(&crate::selection::ledger(&name));
+                    if kind.is_none_or(|kind| kind != "card") {
+                        diags.push(diag(
+                            &format!("{at}.{key}"),
+                            "choose cards that an earlier step picked",
+                        ));
+                    }
+                }
+            }
             "send" => {
                 let cards = &step["cards"];
                 let kind = |name: &Value| env.get(&crate::selection::ledger(&text_of(name)));
-                if !cards["picked"].is_null() && kind(&cards["picked"]).is_none_or(|k| k != "card")
-                {
+                let named = ["picked", "matching"].iter().map(|way| &cards[*way]);
+                let mut named = named.filter(|name| !name.is_null());
+                if named.any(|name| kind(name).is_none_or(|k| k != "card")) {
                     diags.push(diag(
                         &format!("{at}.cards"),
                         "choose cards that an earlier step picked",
@@ -1959,6 +2011,59 @@ fn walk_steps(
                     && value_type(&step["beside"], env, &beside, diags) != "card"
                 {
                     diags.push(diag(&beside, "choose an earlier card"));
+                }
+            }
+            "perform" => {
+                let name = text_of(&step["cards"]["picked"]);
+                let kind = env.get(&crate::selection::ledger(&name));
+                if kind.is_none_or(|kind| kind != "card") {
+                    diags.push(diag(
+                        &format!("{at}.cards"),
+                        "choose cards that an earlier step picked",
+                    ));
+                }
+            }
+            "slide" => {
+                for (key, want, text) in [
+                    ("card", "card", "choose an earlier card"),
+                    ("at", "number", "this needs a number"),
+                    ("by", "number", "this needs a number"),
+                ] {
+                    let path = format!("{at}.{key}");
+                    if !step[key].is_null() && value_type(&step[key], env, &path, diags) != want {
+                        diags.push(diag(&path, text));
+                    }
+                }
+                if let Some(name) = step["as"].as_str() {
+                    env.insert(name.into(), "number".into());
+                }
+            }
+            "pull" => {
+                let path = format!("{at}.count");
+                if !step["count"].is_null()
+                    && value_type(&step["count"], env, &path, diags) != "number"
+                {
+                    diags.push(diag(&path, "this needs a number"));
+                }
+                if let Some(name) = step["as"].as_str() {
+                    env.insert(crate::selection::ledger(name), "card".into());
+                    env.insert(name.into(), "collection".into());
+                }
+            }
+            "prove" => {
+                if let Some(name) = step["as"].as_str() {
+                    env.insert(name.into(), "boolean".into());
+                }
+            }
+            "shift" => {
+                for (key, want, text) in [
+                    ("card", "card", "choose an earlier card"),
+                    ("to", "entity", "choose the pile an earlier answer gave"),
+                ] {
+                    let path = format!("{at}.{key}");
+                    if value_type(&step[key], env, &path, diags) != want {
+                        diags.push(diag(&path, text));
+                    }
                 }
             }
             "climb" | "lay" => {
@@ -2392,6 +2497,12 @@ fn derived_rules(document: &Value, diags: &mut Vec<Diagnostic>) {
     }
     let mut env = always_there(document);
     env.retain(|name, _| !name.starts_with("aim."));
+    for id in rows(document, "zones")
+        .iter()
+        .filter_map(|zone| zone["id"].as_str())
+    {
+        env.insert(format!("zone.{id}"), "collection".into());
+    }
     if !document["journeys"]["fight"].is_null() {
         env.insert(crate::journeys::FOES_NEAR.into(), "number".into());
     }
@@ -2507,7 +2618,9 @@ fn value_type(
                 } else if !(name.starts_with("zone.") || name.starts_with("card.")) {
                     diags.push(diag(path, "a pile reading needs a zone or a card"));
                 }
-                if reading.as_str() == Some("icons") && map.get("at").is_none() {
+                if matches!(reading.as_str(), Some("icons" | "joined" | "top"))
+                    && map.get("at").is_none()
+                {
                     diags.push(diag(
                         &format!("{path}.at"),
                         "an icon reading needs the icon name",
@@ -2957,7 +3070,15 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "turn" => &["do", "target", "kind", "amount", "phase"],
         "seat" => &["do", "target", "team", "role"],
         "trick" => &["trick", "card"],
+        "draft" => &crate::card_drafts::KEYS,
+        "register" | "refill" => &["of"],
+        "perform" => &crate::card_parts::KEYS,
+        "slide" => &crate::card_slots::KEYS,
+        "pull" => &crate::card_pulls::KEYS,
+        "prove" => &crate::card_proofs::KEYS,
+        "shift" => &["card", "to"],
         "send" => &crate::card_moves::KEYS,
+        "attach" => &crate::card_ties::STEP,
         "climb" => &["of", "cards", "pass"],
         "lay" => &["of", "cards", "onto"],
         "gather" => &[

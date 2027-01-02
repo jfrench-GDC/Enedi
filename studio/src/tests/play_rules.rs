@@ -4,8 +4,13 @@ use super::*;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
+mod card_columns;
 mod card_deals;
 mod card_groups;
+mod card_lists;
+mod card_offers;
+mod card_parts;
+mod card_ties;
 mod on_a_board;
 mod scoring;
 mod sealed;

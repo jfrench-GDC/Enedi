@@ -5,10 +5,20 @@
 use super::*;
 use crate::procedure_ui::piles::{icon_options, pile_name};
 
+#[path = "procedure_card_columns.rs"]
+pub(super) mod columns;
 #[path = "procedure_card_deals.rs"]
 pub(super) mod deals;
 #[path = "procedure_card_groups.rs"]
 pub(super) mod groups;
+#[path = "procedure_card_lists.rs"]
+pub(super) mod lists;
+#[path = "procedure_card_offers.rs"]
+pub(super) mod offers;
+#[path = "procedure_card_parts.rs"]
+pub(super) mod parts;
+#[path = "procedure_card_ties.rs"]
+pub(super) mod ties;
 
 /// What a list of marks says while the cards have none.
 const NO_MARKS: &str = "Cards have no marks yet. Make a set of cards below.";
@@ -178,6 +188,7 @@ fn drop_actions(doc: &mut Value, trick: &str) {
         steps.peek().is_some()
             && steps.all(|step| match step["op"].as_str() {
                 Some("trick") => step["trick"] == trick,
+                Some("turn") => true,
                 Some("choice") => rows_of(&step["options"]).all(|row| row["each"] == card),
                 _ => false,
             })
@@ -185,6 +196,57 @@ fn drop_actions(doc: &mut Value, trick: &str) {
     if let Some(rows) = doc["procedures"].as_array_mut() {
         rows.retain(|row| !only(row));
     }
+}
+
+/// What a play does to the turn: its winner leads the next trick, and the play ends
+/// the turn.
+const AFTER: [(&str, &str); 2] = [
+    ("first", "The winner goes first in the next trick"),
+    ("done", "Playing a card ends the turn"),
+];
+
+/// Where an action plays to this trick, and the name it gives the winner.
+fn played(row: &Value, trick: &str) -> Option<(usize, String)> {
+    let at =
+        rows_of(&row["steps"]).position(|step| step["op"] == "trick" && step["trick"] == trick)?;
+    Some((at, row["steps"][at]["as"].as_str()?.to_string()))
+}
+
+fn turns_it(step: &Value, does: &str, winner: &str) -> bool {
+    step["op"] == "turn"
+        && step["do"] == does
+        && (does == "done" || step["target"]["asked"] == winner)
+}
+
+/// Whether every action that plays to this trick does this to the turn.
+fn leads(doc: &Value, trick: &str, does: &str) -> bool {
+    let mut plays = rows_of(&doc["procedures"])
+        .filter_map(|row| Some((row, played(row, trick)?.1)))
+        .peekable();
+    plays.peek().is_some()
+        && plays
+            .all(|(row, winner)| rows_of(&row["steps"]).any(|step| turns_it(step, does, &winner)))
+}
+
+fn lead(s: &mut Studio, trick: &str, does: &str, on: bool) {
+    change(s, |doc| {
+        for row in doc["procedures"].as_array_mut().into_iter().flatten() {
+            let Some((at, winner)) = played(row, trick) else {
+                continue;
+            };
+            let Some(steps) = row["steps"].as_array_mut() else {
+                continue;
+            };
+            steps.retain(|step| !turns_it(step, does, &winner));
+            if on && does == "first" {
+                // Taking steps out never moves the play itself: they all come after it.
+                let step = json!({"op": "turn", "do": does, "target": {"asked": winner}});
+                steps.insert((at + 1).min(steps.len()), step);
+            } else if on {
+                steps.push(json!({"op": "turn", "do": does}));
+            }
+        }
+    });
 }
 
 fn bound(s: &Studio, key: &str) -> i64 {
@@ -374,6 +436,16 @@ fn card(s: &Studio, k: &Kit, doc: &Value, row: &Value, at: usize) -> El {
             "Add a pile on the Cards tab.",
         ));
     }
+    let id = row["id"].as_str().unwrap_or("").to_string();
+    if doc["turns"].is_object() {
+        for (does, label) in AFTER {
+            let (on, trick) = (leads(doc, &id, does), id.clone());
+            let at = format!("{}-turn-{does}", key_of(&path));
+            body = body.child(pickers::switch(k, label, &at, on, move |s| {
+                lead(s, &trick, does, !on)
+            }));
+        }
+    }
     body.child(press(
         k,
         &format!("Remove {name}"),
@@ -408,7 +480,7 @@ pub(super) fn page(s: &Studio, k: &Kit, doc: &Value) -> El {
         match (cards, rows.is_empty()) {
             (false, _) => "In a trick each player plays one card and the best one takes them all. Make the cards first, or add your own on the Cards tab.",
             (_, true) => "In a trick each player plays one card and the best one takes them all. Add one to get its piles and a Play a card action, ready to change.",
-            _ => "Give players turns on the Turns page. To score a trick, add a step after Play a card to a trick that changes whoever won it.",
+            _ => "Give players turns on the Turns page, then choose here whether the winner goes first. To score a trick, add a step after Play a card to a trick that changes whoever won it.",
         },
     ));
     for (at, row) in rows.iter().enumerate() {

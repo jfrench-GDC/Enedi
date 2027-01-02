@@ -854,7 +854,9 @@ fn import_cards(body: &Value, draft: &mut Ruleset) -> Result<(), String> {
         let path = format!("/procedures/cards/{index}");
         keys(
             row,
-            &["id", "label", "icons", "cites", "gap", "text", "plays"],
+            &[
+                "id", "label", "icons", "cites", "gap", "text", "plays", "of", "needs", "sides",
+            ],
             &path,
         )?;
         let id = ident(&row["id"], &format!("{path}/id"))?;
@@ -3024,7 +3026,16 @@ const PROCEDURE_OPS: &[&str] = &[
     "board",
     "seat",
     "trick",
+    "register",
+    "draft",
+    "refill",
+    "perform",
+    "slide",
+    "pull",
+    "prove",
+    "shift",
     "send",
+    "attach",
     "climb",
     "lay",
     "gather",

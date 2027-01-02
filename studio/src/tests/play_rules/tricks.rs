@@ -64,7 +64,25 @@ fn a_blank_book_makes_its_cards_and_plays_a_trick() {
     assert_eq!(trick["rank"], "rank");
     assert_eq!(trick["trump"], "moon");
     a.topic("turns");
+    assert!(!a.shows("play-tricks-0-turn-first"));
     a.click("play-turns-add");
+    a.topic("tricks");
+    a.click("play-tricks-0-turn-first");
+    let space = rune::Key::Text(" ".into());
+    super::who_answers::reach_and(&mut a.0, "play-tricks-0-turn-done", space);
+    assert_eq!(
+        a.doc()["procedures"][1]["steps"][3],
+        json!({"op": "turn", "do": "done"})
+    );
+    a.click("play-tricks-0-turn-done");
+    let plays = a.doc()["procedures"][1]["steps"].clone();
+    let first = json!({"op": "turn", "do": "first", "target": {"asked": "winner"}});
+    assert_eq!(plays[2], first, "{plays}");
+    assert_eq!(
+        plays[3],
+        Value::Null,
+        "the second press took it out: {plays}"
+    );
 
     let at = "w3-asking-action-1";
     open_action(&mut a, "action-1");
@@ -80,14 +98,14 @@ fn a_blank_book_makes_its_cards_and_plays_a_trick() {
     open_action(&mut a, &play);
     let at = format!("w3-asking-{play}");
     choose(&mut a.0, &format!("{at}/add-step"), "adjust");
-    press_on(&mut a.0, "engine-step-2");
-    choose(&mut a.0, &format!("{at}/steps/2/target"), "asked/winner/");
-    a.number(&format!("{at}/steps/2/amount/number"), 1);
+    press_on(&mut a.0, "engine-step-3");
+    choose(&mut a.0, &format!("{at}/steps/3/target"), "asked/winner/");
+    a.number(&format!("{at}/steps/3/amount/number"), 1);
     a.shot(1280, 1400, "/tmp/tricks-step.png");
     let doc = a.doc();
     let steps = &doc["procedures"][1]["steps"];
     assert_eq!(steps[1]["op"], "trick", "{steps}");
-    assert_eq!(steps[2]["target"], json!({"asked": "winner"}), "{steps}");
+    assert_eq!(steps[3]["target"], json!({"asked": "winner"}), "{steps}");
     let saved = save_book(a.0.state.open_book_doc().unwrap());
     assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
 
@@ -124,6 +142,9 @@ fn a_blank_book_makes_its_cards_and_plays_a_trick() {
         "{piles}"
     );
     assert_eq!(coins["[\"cy\", \"resource-1\"]"], 3, "{coins}");
+    // The winner leads the next trick.
+    let lead = held(&a, "seating")["turn"]["lead"][0].clone();
+    assert_eq!(lead, "cy");
 }
 
 /// What the open table keeps under this name.
