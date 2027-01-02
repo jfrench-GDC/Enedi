@@ -12,13 +12,31 @@ const WHO: &[(&str, &str)] = &[
     ("previous", "The player before"),
     ("others", "Every other player, together"),
     ("everyone", "Everyone, together"),
+    ("team", "The rest of the team, together"),
+    ("rivals", "Every player outside the team, together"),
     ("gm", "The GM"),
+];
+
+/// What a seat step does.
+const SEATS: &[(&str, &str)] = &[
+    ("out", "Leave the game"),
+    ("back", "Come back into the game"),
+    ("team", "Join a team"),
+    ("role", "Get a role"),
+    ("show", "Show the role to the table"),
+    ("give", "Hand the acting character to the selected player"),
+    ("take", "Play the selected character as well"),
+    ("return", "Give the character back to its own player"),
 ];
 
 /// What a turn step does.
 const TURNS: &[(&str, &str)] = &[
     ("again", "Give another turn"),
     ("skip", "Miss the next turn"),
+    ("more", "Get more actions of a kind"),
+    ("choose_phase", "Choose a phase to play this round"),
+    ("first", "Go first the next time round"),
+    ("done", "End this turn with the action"),
     ("end_phase", "End the phase after this turn"),
     ("end_round", "End the round after this turn"),
 ];
@@ -43,6 +61,13 @@ fn key_of(node: &Value) -> String {
 /// Hand a question to other seats. Its answers stay, unless they cannot be theirs.
 fn put_to(step: &mut serde_json::Map<String, Value>, who: &str) {
     let ruled = step.get("participant").is_some_and(|seat| seat == "gm");
+    if who == "gm" || who.is_empty() {
+        // One player picks from a list again, whatever each of them gave before.
+        if step.contains_key("sealed") {
+            joint::give(step, "one");
+            step.remove("sealed");
+        }
+    }
     if who == "gm" {
         step.remove("ask");
         step.remove("participants");
@@ -61,7 +86,7 @@ fn put_to(step: &mut serde_json::Map<String, Value>, who: &str) {
         return;
     }
     step.remove("participants");
-    let several = seats::several(who);
+    let several = seats::several(who) && !step.contains_key("sealed");
     let kind = step.get("type").and_then(Value::as_str);
     let listed = matches!(kind, Some("text" | "card" | "face"));
     if ruled || (several && listed) {
@@ -139,20 +164,28 @@ impl Editor<'_> {
         panel = panel.child(press(self.k, words, at.key("when"), false, move |s| {
             place.put(s, "when", rule.clone())
         }));
-        if several {
+        panel = panel.child(self.sealed(site, step, known));
+        if several && step["sealed"].is_null() {
             return panel.child(shell::prose(
                 self.k,
                 "Play goes on once each of them has answered. Nobody sees another answer before that.",
             ));
         }
-        let mut answers = choices(&[("", "Refuse the action")]);
+        if step["options"].is_null() {
+            return panel;
+        }
+        let (title, otherwise) = match step["sealed"].is_null() {
+            true => ("If there is nobody to ask", "Refuse the action"),
+            false => ("If a player has no answer to give", "They sit this one out"),
+        };
+        let mut answers = choices(&[("", otherwise)]);
         answers.extend(named_answers(step));
         let place = at.clone();
         panel.child(chooser(
             self.s,
             self.k,
             &at.key("none"),
-            "If there is nobody to ask",
+            title,
             &answers,
             through(ask, "none"),
             move |s, id| {
@@ -170,15 +203,9 @@ impl Editor<'_> {
 
     /// Each question an earlier step put to another seat, and each answer to it.
     fn answered(&self, known: &Bindings) -> Vec<Answered> {
-        let mut questions = vec![];
-        let steps = self.proc["steps"].as_array().map(Vec::as_slice);
-        all_steps(steps.unwrap_or_default(), &mut |step| {
-            let id = through(step, "as");
-            if step["op"] == "choice" && step["ask"].is_object() && known.contains_key(id) {
-                questions.push(step.clone());
-            }
-        });
+        let questions = self.questions(known);
         let mut found = vec![];
+        let steps = self.proc["steps"].as_array().map(Vec::as_slice);
         all_steps(steps.unwrap_or_default(), &mut |step| {
             let id = through(step, "as");
             if step["op"] == "trick" && known.contains_key(id) {
@@ -243,6 +270,7 @@ impl Editor<'_> {
     pub(super) fn answerers(&self, known: &Bindings) -> Vec<(String, String)> {
         let mut rows = self.counted(known);
         let picked = self.picked_seats(known).into_iter();
+        let picked = picked.chain(self.event_seats(known));
         rows.extend(picked.map(|(key, _, label)| (key, label)));
         rows
     }
@@ -253,29 +281,160 @@ impl Editor<'_> {
     }
 
     pub(super) fn turn_does(&self, site: &Site, step: &Value, label: &str) -> El {
+        let mut kinds = Vec::new();
+        let turns = self.doc.get("turns").unwrap_or(&Value::Null);
+        for row in turns["kinds"].as_array().into_iter().flatten() {
+            let id = pid(row).to_owned();
+            kinds.push((id.clone(), row["label"].as_str().unwrap_or(&id).to_owned()));
+        }
+        let mut offered = choices(TURNS);
+        let does = through(step, "do");
+        if kinds.is_empty() && does != "more" {
+            // The Turns page has no kinds of action yet, so there is none to give.
+            offered.retain(|(id, _)| id != "more");
+        }
+        let waits = turns["phases"].as_array().into_iter().flatten();
+        let waits = waits.filter(|row| row["when"] == "chosen");
+        let waits: Vec<(String, String)> = waits
+            .map(|row| (pid(row).to_owned(), label_of(row)))
+            .collect();
+        if waits.is_empty() && does != "choose_phase" {
+            offered.retain(|(id, _)| id != "choose_phase");
+        }
+        let first = kinds.first().map(|(id, _)| id.clone()).unwrap_or_default();
+        let phase = waits.first().map(|(id, _)| id.clone()).unwrap_or_default();
         let place = site.clone();
-        chooser(
+        let panel = column().child(chooser(
             self.s,
             self.k,
             &site.key("do"),
             label,
-            &choices(TURNS),
-            through(step, "do"),
+            &offered,
+            does,
             move |s, does| {
                 place.edit(s, |step| {
                     step["do"] = json!(does);
-                    if does.starts_with("end") {
+                    for key in ["kind", "amount", "phase"] {
+                        step.as_object_mut().map(|row| row.remove(key));
+                    }
+                    if does == "more" {
+                        step["kind"] = json!(first);
+                    }
+                    if does == "choose_phase" {
+                        step["phase"] = json!(phase);
+                    }
+                    if does.starts_with("end") || does == "done" {
                         // A phase or a round ends for everybody.
                         step.as_object_mut().map(|row| row.remove("target"));
                     }
                 })
             },
-        )
+        ));
+        if does == "choose_phase" {
+            let place = site.clone();
+            return panel.child(chooser(
+                self.s,
+                self.k,
+                &site.key("phase"),
+                "Which phase",
+                &waits,
+                through(step, "phase"),
+                move |s, id| place.put(s, "phase", json!(id)),
+            ));
+        }
+        if does != "more" {
+            return panel;
+        }
+        let (place, count) = (site.clone(), site.clone());
+        let amount = step["amount"]["lit"].as_i64().unwrap_or(1);
+        panel
+            .child(chooser(
+                self.s,
+                self.k,
+                &site.key("kind"),
+                "Which kind",
+                &kinds,
+                through(step, "kind"),
+                move |s, kind| place.put(s, "kind", json!(kind)),
+            ))
+            .child(pickers::number(
+                self.k,
+                self.s,
+                &site.key("amount"),
+                "How many more",
+                amount,
+                1..=9,
+                move |s, n| count.put(s, "amount", json!({"lit": n})),
+            ))
+    }
+
+    /// What happens to a character's place at the table.
+    pub(super) fn seat_does(&self, site: &Site, step: &Value, label: &str) -> El {
+        let does = through(step, "do").to_owned();
+        let named = |list: &str| -> Vec<(String, String)> {
+            let table = self.doc.get("table").unwrap_or(&Value::Null);
+            let rows = table[list].as_array().into_iter().flatten();
+            rows.map(|row| (pid(row).to_owned(), label_of(row)))
+                .collect()
+        };
+        let (teams, roles) = (named("teams"), named("roles"));
+        let mut offered = choices(SEATS);
+        // The Teams and roles page has none yet, so there is none to give.
+        offered.retain(|(id, _)| {
+            *id == does
+                || match id.as_str() {
+                    "team" => !teams.is_empty(),
+                    "role" | "show" => !roles.is_empty(),
+                    _ => true,
+                }
+        });
+        let firsts = [&teams, &roles].map(|rows| rows.first().map(|(id, _)| id.clone()));
+        let place = site.clone();
+        let panel = column().child(chooser(
+            self.s,
+            self.k,
+            &site.key("do"),
+            label,
+            &offered,
+            &does,
+            move |s, does| {
+                place.edit(s, |step| {
+                    step["do"] = json!(does);
+                    for key in ["team", "role"] {
+                        step.as_object_mut().map(|row| row.remove(key));
+                    }
+                    match (does, &firsts) {
+                        ("team", [Some(team), _]) => step["team"] = json!(team),
+                        ("role", [_, Some(role)]) => step["role"] = json!(role),
+                        ("give" | "take", _) => {
+                            step.as_object_mut().map(|row| row.remove("target"));
+                        }
+                        _ => {}
+                    }
+                })
+            },
+        ));
+        let (part, rows, title) = match does.as_str() {
+            "team" => ("team", teams, "Which team"),
+            "role" => ("role", roles, "Which role"),
+            _ => return panel,
+        };
+        let place = site.clone();
+        panel.child(chooser(
+            self.s,
+            self.k,
+            &site.key(part),
+            title,
+            &rows,
+            through(step, part),
+            move |s, id| place.put(s, part, json!(id)),
+        ))
     }
 
     /// Whose turn a step changes, where it is about one seat's.
     pub(super) fn turn_of(&self, site: &Site, step: &Value, label: &str, known: &Bindings) -> El {
-        if through(step, "do").starts_with("end") {
+        let does = through(step, "do");
+        if does.starts_with("end") || matches!(does, "done" | "give" | "take") {
             return column();
         }
         let mut seats = choices(&[
@@ -300,6 +459,7 @@ impl Editor<'_> {
         match &step["target"] {
             node if node["asked"].is_string() => key_of(node),
             node if node["picked"].is_string() => compose::key_of(node).unwrap_or_default(),
+            node if node["event"].is_string() => answers::key_of(node).unwrap_or_default(),
             target => target.as_str().unwrap_or("self").to_owned(),
         }
     }
@@ -311,6 +471,7 @@ impl Editor<'_> {
             .into_iter()
             .map(|row| (row.key, row.node))
             .chain((self.picked_seats(known).into_iter()).map(|(key, node, _)| (key, node)))
+            .chain((self.event_seats(known).into_iter()).map(|(key, node, _)| (key, node)))
             .collect();
         move |pick| match pick {
             "other" => json!("other"),
@@ -359,4 +520,25 @@ fn named_answers(step: &Value) -> Vec<(String, String)> {
             ))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_secret_number_put_back_to_one_player_has_answers_again() {
+        for who in ["", "gm", "next"] {
+            let mut step = json!({"op": "choice", "as": "bid", "type": "boolean",
+                "prompt": "Bid", "ask": {"who": "everyone"}, "sealed": {},
+                "options": [{"id": "accept", "label": "Accept", "value": true}]});
+            let row = step.as_object_mut().unwrap();
+            joint::give(row, "number");
+            put_to(row, who);
+            let sealed = who == "next";
+            assert_eq!(row.contains_key("sealed"), sealed, "{who}: {row:?}");
+            let listed = row.get("options").is_some_and(Value::is_array);
+            assert_eq!(listed, !sealed, "{who}: {row:?}");
+        }
+    }
 }

@@ -4,14 +4,17 @@ use super::who_answers::{AT, asking, by_keyboard, choose, press_on, reopen_and_p
 use super::*;
 
 /// Add a step at the end and open it. Gives back where its controls are.
-fn add(a: &mut Author, op: &str) -> (usize, String) {
+pub(super) fn add(a: &mut Author, op: &str) -> (usize, String) {
     let at = steps(a).as_array().map_or(0, Vec::len);
+    a.0.set_viewport((1200.0, 760.0), 1.0);
+    a.0.invalidate();
+    settle(&mut a.0);
     choose(&mut a.0, &format!("{AT}/add-step"), op);
     press_on(&mut a.0, &format!("engine-step-{at}"));
     (at, format!("{AT}/steps/{at}"))
 }
 
-fn number(a: &mut Author, key: &str, to: &str) {
+pub(super) fn number(a: &mut Author, key: &str, to: &str) {
     press_on(&mut a.0, key);
     type_in(&mut a.0, to);
 }
@@ -84,7 +87,7 @@ fn a_blank_book_splits_five_between_two_others() {
     });
 }
 
-fn steps_of(rt: &Runtime<Studio>) -> Value {
+pub(super) fn steps_of(rt: &Runtime<Studio>) -> Value {
     rt.state.mechanic("procedures").unwrap()["procedures"][0]["steps"].clone()
 }
 
@@ -136,5 +139,52 @@ fn a_blank_book_gives_each_die_a_job_and_adds_up_one_of_them() {
         let done = offers(a).into_iter().find(|key| key.contains("-pick"));
         a.click(&done.expect("both dice have a job"));
         assert!(!told(a).contains("Refused"), "{}", told(a));
+    });
+}
+
+#[test]
+fn a_blank_book_settles_a_contest_and_names_its_results() {
+    let mut a = asking();
+    let (first, contest) = add(&mut a, "contest");
+    let rt = &mut a.0;
+    assert!(rt.find(&format!("{contest}/against/number")).is_none());
+    by_keyboard(rt, &format!("{contest}/keep"));
+    by_keyboard(rt, &format!("{contest}/keep/reached"));
+    number(&mut a, &format!("{contest}/against/number"), "4");
+    press_on(&mut a.0, &format!("{contest}/bonus"));
+    a.shot(1280, 1500, "/tmp/contest-step.png");
+    let (second, grade) = add(&mut a, "grade");
+    let rt = &mut a.0;
+    let duel = steps_of(rt)[first]["as"].as_str().unwrap().to_owned();
+    choose(rt, &format!("{grade}/value/form"), "picked");
+    press_on(rt, &format!("{grade}/bands"));
+    number(&mut a, &format!("{grade}/bands/0/from/number"), "3");
+    a.shot(1280, 1500, "/tmp/grade-step.png");
+    let (third, branch) = add(&mut a, "branch");
+    let rt = &mut a.0;
+    let how = steps_of(rt)[second]["as"].as_str().unwrap().to_owned();
+    choose(rt, &format!("{branch}/when/form"), "graded");
+    choose(
+        rt,
+        &format!("{branch}/when/graded"),
+        &format!("{how}/result-1"),
+    );
+    let saved = steps(&a);
+    assert_eq!(saved[first]["keep"], "reached", "{saved}");
+    assert_eq!(
+        saved[first]["bonus"],
+        json!({"item": "resource.resource-1"})
+    );
+    assert_eq!(saved[second]["value"], json!({"picked": duel}));
+    assert_eq!(saved[second]["bands"][0]["id"], "result-3");
+    assert_eq!(saved[second]["bands"][0]["from"], json!({"lit": 3}));
+    assert_eq!(
+        saved[third]["when"],
+        json!({"graded": how, "is": "result-1"})
+    );
+    reopen_and_play(&mut a, |a| {
+        assert!(!told(a).contains("Refused"), "{}", told(a));
+        assert!(told(a).contains("Rolled"), "{}", told(a));
+        a.shot(1280, 1000, "/tmp/contest-table.png");
     });
 }

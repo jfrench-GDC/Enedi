@@ -662,7 +662,7 @@ impl Runner {
         let stay = step["optional"] == true;
         let given = match places.is_empty() {
             true => Value::Null,
-            false => self.given(&key),
+            false => self.answer_kept(&key),
         };
         let place = match places.as_slice() {
             [] => None,
@@ -748,7 +748,7 @@ impl Runner {
 
 impl Runner {
     /// Take the answer to a question, if there is one.
-    fn given(&mut self, key: &str) -> Value {
+    fn answer_kept(&mut self, key: &str) -> Value {
         let given = match self.mem_get(key, "value") {
             None if self.queue.is_empty() => return Value::Null,
             None => self.queue.remove(0),
@@ -809,7 +809,7 @@ impl Runner {
         if open.is_empty() {
             return self.tile_done(step, &key, &table, None);
         }
-        let mut given = self.given(&key);
+        let mut given = self.answer_kept(&key);
         if stay && given == STAY {
             return self.tile_done(step, &key, &table, None);
         }

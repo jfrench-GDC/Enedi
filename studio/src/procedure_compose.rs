@@ -4,6 +4,7 @@
 //! them. Each control appears once the answer before it gives it a meaning, so a
 //! plain "choose one of the others" shows a handful of them.
 use super::*;
+use enedi_core::contests;
 use enedi_core::selection::{self, sources};
 use fields::{Entry, Input};
 
@@ -39,6 +40,25 @@ const WHO: &[(&str, &str)] = &[
     ("target", "The character this action is aimed at"),
     ("next", "The next player round the table"),
     ("previous", "The player before"),
+];
+
+const KEEP: &[(&str, &str)] = &[
+    ("all", "Everyone, best first"),
+    ("best", "Only the best"),
+    ("worst", "Only the worst"),
+    ("reached", "Everyone who reaches a number"),
+];
+const TIED: &[(&str, &str)] = &[
+    ("all", "Keep them all"),
+    ("first", "The one who sits first"),
+    ("none", "Nobody"),
+    ("again", "They throw again"),
+];
+const SCORE: &[(&str, &str)] = &[
+    ("sum", "Add the dice up"),
+    ("highest", "The highest die"),
+    ("lowest", "The lowest die"),
+    ("successes", "Count the successes"),
 ];
 
 /// The fields of these steps, in the order an author thinks of them.
@@ -124,8 +144,50 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             input: Input::First(GONE),
         },
     ];
+    static CONTEST: [Entry; 13] = [
+        special("from", "Who throws"),
+        WHERE,
+        WITHOUT,
+        special("count", "Dice each one throws"),
+        special("sides", "Die sides"),
+        Entry {
+            key: "mode",
+            label: "Score them by",
+            input: Input::First(SCORE),
+        },
+        special("success_at", "A success is this or more"),
+        special("bonus", "Add to each score"),
+        Entry {
+            key: "lower_wins",
+            label: "The lowest score wins",
+            input: Input::Flag(false),
+        },
+        Entry {
+            key: "keep",
+            label: "Who is kept",
+            input: Input::First(KEEP),
+        },
+        special("against", "The number to reach"),
+        Entry {
+            key: "ties",
+            label: "When that place is tied",
+            input: Input::First(TIED),
+        },
+        NAME,
+    ];
+    static GRADE: [Entry; 3] = [
+        special("value", "The number to grade"),
+        special("bands", "Results"),
+        Entry {
+            key: "as",
+            label: "Keep the result as",
+            input: Input::Name,
+        },
+    ];
     match op {
         "gather" => &GATHER,
+        "contest" => &CONTEST,
+        "grade" => &GRADE,
         "select" => &SELECT,
         "recheck" => &RECHECK,
         _ => &[],
@@ -135,6 +197,14 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
 /// Whether a field means anything on this step as it stands.
 pub(super) fn matters(step: &Value, key: &str) -> bool {
     let how = step["how"].as_str().unwrap_or("some");
+    if step["op"] == "contest" {
+        return match key {
+            "success_at" => step["mode"] == "successes",
+            "against" => step["keep"] == "reached",
+            "ties" => matches!(through(step, "keep"), "best" | "worst"),
+            _ => true,
+        };
+    }
     match key {
         "size" => !step["same"].is_null(),
         "order" => !step["by"].is_null(),
@@ -153,9 +223,19 @@ pub(super) fn fresh(op: &str, name: &str) -> Option<Value> {
             json!({"op":"select", "as":name, "prompt":"What do you choose?", "from":"others",
             "how":"some", "least":literal("number",1), "most":literal("number",1)})
         }
+        "contest" => {
+            json!({"op":"contest", "as":name, "from":"everyone", "count":literal("number",1),
+            "sides":literal("number",6), "keep":"best"})
+        }
+        "grade" => json!({"op":"grade", "as":name, "value":literal("number",0),
+            "bands":[band("result-1", 1), {"id":"result-2", "label":"Result 2"}]}),
         "recheck" => json!({"op":"recheck", "of":"", "gone":"drop"}),
         _ => return None,
     })
+}
+
+fn band(id: &str, from: i64) -> Value {
+    json!({"id": id, "label": pretty(id), "from": literal("number", from)})
 }
 
 /// A step that looks at something picked earlier can only follow a pick.
@@ -170,9 +250,24 @@ pub(super) fn follow(step: &mut Value, known: &Bindings) {
     }
 }
 
-/// What a pick leaves behind: a list to repeat over, and what the list holds.
+/// What a pick leaves behind: a list to repeat over, and what the list holds. A
+/// grade leaves the result it gave.
 pub(super) fn bind(step: &Value, known: &mut Bindings) {
     let name = through(step, "as");
+    if step["op"] == "grade" {
+        if !name.is_empty() {
+            let label = step["label"].as_str().map(str::to_owned);
+            known.insert(
+                contests::ledger(name),
+                Binding {
+                    label: label.unwrap_or_else(|| pretty(name)),
+                    kind: "grade",
+                    capture: None,
+                },
+            );
+        }
+        return;
+    }
     let held = sources(&step["from"]);
     let Some(kind) = held.first().and_then(|source| kind_of(source, known)) else {
         return;
@@ -197,6 +292,7 @@ fn kind_of(source: &str, known: &Bindings) -> Option<&'static str> {
         return Some("seat");
     }
     match source.split_once('.')? {
+        ("asked", _) => Some("seat"),
         ("zone", _) => Some("card"),
         ("roll", _) => Some("die"),
         ("regions", _) => Some("region"),
@@ -251,7 +347,11 @@ impl Editor<'_> {
         let mut found = Value::Null;
         let steps = self.proc["steps"].as_array().map(Vec::as_slice);
         all_steps(steps.unwrap_or_default(), &mut |step| {
-            if matches!(through(step, "op"), "select" | "gather") && step["as"] == name {
+            if matches!(
+                through(step, "op"),
+                "select" | "gather" | "contest" | "grade" | "pay"
+            ) && step["as"] == name
+            {
                 found = step.clone();
             }
         });
@@ -296,10 +396,31 @@ impl Editor<'_> {
     }
 
     /// What one thing of a collection holds that a rule can read.
-    fn held_by_each(&self, known: &Bindings) -> Vec<(String, String)> {
+    fn held_by_each(&self, known: &Bindings, kind: &str) -> Vec<(String, String)> {
         let Some(each) = known.get(selection::ITEM) else {
             return vec![];
         };
+        let worked = |rows: &mut Vec<(String, String)>| {
+            for row in self.definitions("derived") {
+                if row["type"].as_str().unwrap_or("number") == kind {
+                    rows.push((format!("derived.{}", pid(row)), label_of(row)));
+                }
+            }
+        };
+        if kind == "boolean" {
+            let mut rows = vec![];
+            if each.kind == "seat" {
+                worked(&mut rows);
+                let has = self.definitions("conditions");
+                rows.extend(has.map(|row| {
+                    (
+                        format!("condition.{}", pid(row)),
+                        format!("Is {}", label_of(row)),
+                    )
+                }));
+            }
+            return rows;
+        }
         let named = |group: &str, sort: &str| -> Vec<(String, String)> {
             (self.definitions(group))
                 .map(|row| (format!("{sort}.{}", pid(row)), label_of(row)))
@@ -309,6 +430,7 @@ impl Editor<'_> {
             "seat" => {
                 let mut rows = named("resources", "resource");
                 rows.extend(named("tracks", "track"));
+                worked(&mut rows);
                 rows
             }
             "region" => choices(&[("worth", "What it is worth")]),
@@ -326,15 +448,20 @@ impl Editor<'_> {
                 rows
             }
         };
-        if self.pick_step(&each.label)["how"] == "share" {
+        let made = self.pick_step(&each.label);
+        if made["how"] == "share" {
             rows.insert(0, ("amount".into(), "The amount it was given".into()));
+        }
+        if made["op"] == "contest" {
+            let own = choices(&[("amount", "Its score"), ("place", "Its place, from one")]);
+            rows.splice(0..0, own);
         }
         rows
     }
 
     /// What a new rule about each thing starts by reading.
-    pub(super) fn first_held(&self, known: &Bindings) -> Option<Value> {
-        let (id, _) = self.held_by_each(known).into_iter().next()?;
+    pub(super) fn first_held(&self, known: &Bindings, kind: &str) -> Option<Value> {
+        let (id, _) = self.held_by_each(known, kind).into_iter().next()?;
         Some(json!({"item": id}))
     }
 
@@ -344,6 +471,7 @@ impl Editor<'_> {
         site: &Site,
         node: &Value,
         known: &Bindings,
+        kind: &str,
         store: impl Fn(&mut Studio, Value) + Clone + 'static,
     ) -> El {
         chooser(
@@ -351,7 +479,7 @@ impl Editor<'_> {
             self.k,
             &site.key("item"),
             "Read",
-            &self.held_by_each(known),
+            &self.held_by_each(known, kind),
             through(node, "item"),
             move |s, id| store(s, json!({"item": id})),
         )
@@ -387,7 +515,7 @@ impl Editor<'_> {
         let name = through(node, "picked");
         let kind = known.get(&selection::ledger(name)).map(|row| row.kind);
         let inside = each(known, kind.unwrap_or("seat"), name);
-        let first = self.first_held(&inside);
+        let first = self.first_held(&inside, "number");
         let old = node.clone();
         panel = panel.child(chooser(
             self.s,
@@ -442,7 +570,7 @@ impl Editor<'_> {
                     None => (None, ""),
                 };
                 let inside = each(known, first.unwrap_or("seat"), of);
-                let held = self.first_held(&inside);
+                let held = self.first_held(&inside, "number");
                 let start = match key {
                     "where" => json!({"calc": "gte",
                         "of": [held.unwrap_or_else(|| literal("number", 0)), literal("number", 1)]}),
@@ -450,8 +578,25 @@ impl Editor<'_> {
                 };
                 self.maybe(site, step, key, label, &inside, start)
             }
+            "value" => self
+                .expression(site, key, label, &step[key], known, "number", 0)
+                .key(site.key(key)),
+            "bands" => self.bands(site, step, known),
+            "count" | "sides" | "bonus" | "success_at" | "against" => {
+                let held = sources(&step["from"]);
+                let of = held.first().and_then(|source| source.strip_prefix("list."));
+                let inside = each(known, "seat", of.unwrap_or(""));
+                if key == "bonus" {
+                    let start = self.first_held(&inside, "number");
+                    let start = start.unwrap_or_else(|| literal("number", 1));
+                    return self.maybe(site, step, key, label, &inside, start);
+                }
+                let start = if key == "sides" { 6 } else { 1 };
+                self.expression(site, key, label, &step[key], &inside, "number", start)
+                    .key(site.key(key))
+            }
             "slots" => self.jobs(site, step),
-            "ask" => self.who_picks(site, step, known),
+            "ask" => self.who_picks(site, step, label, known),
             "of" => {
                 let rows: Vec<_> = picked(known)
                     .map(|(name, row)| (name.to_owned(), row.label.clone()))
@@ -467,7 +612,9 @@ impl Editor<'_> {
                     move |s, id| place.put(s, "of", json!(id)),
                 )
             }
-            "total" => self.expression(site, key, label, &step[key], known, "number", 1),
+            "total" => self
+                .expression(site, key, label, &step[key], known, "number", 1)
+                .key(site.key(key)),
             _ => {
                 let start = if key == "size" { 2 } else { 1 };
                 self.maybe(site, step, key, label, known, literal("number", start))
@@ -476,7 +623,7 @@ impl Editor<'_> {
     }
 
     /// A rule or a number the author may leave out.
-    fn maybe(
+    pub(super) fn maybe(
         &self,
         site: &Site,
         step: &Value,
@@ -495,7 +642,10 @@ impl Editor<'_> {
                 move |s| place.put(s, key, start.clone()),
             );
         }
-        let kind = if key == "where" { "boolean" } else { "number" };
+        let kind = match key {
+            "where" | "when" => "boolean",
+            _ => "number",
+        };
         column()
             .child(self.expression(site, key, label, &step[key], known, kind, 0))
             .child(press(
@@ -519,7 +669,14 @@ impl Editor<'_> {
         let mut rows = choices(&[
             ("others", "The other characters"),
             ("everyone", "Every character"),
+            ("self", "The acting character"),
+            ("target", "Whoever this is aimed at"),
         ]);
+        for (key, label) in self.answerers(known) {
+            if let Some(answer) = key.strip_prefix("asked/") {
+                rows.push((format!("asked.{}", answer.replace('/', ".")), label));
+            }
+        }
         if self
             .doc
             .get("journeys")
@@ -548,6 +705,10 @@ impl Editor<'_> {
         }
         for (name, row) in picked(known) {
             rows.push((format!("list.{name}"), format!("Picked · {}", row.label)));
+        }
+        if step["op"] == "contest" {
+            // Only characters throw dice.
+            rows.retain(|(id, _)| kind_of(id, known) == Some("seat"));
         }
         let held = |field: &str| -> Vec<String> {
             let held = sources(&step[field]).into_iter();
@@ -652,15 +813,153 @@ impl Editor<'_> {
         ))
     }
 
+    /// The results a number can give, looked at from the top of the list down.
+    fn bands(&self, site: &Site, step: &Value, known: &Bindings) -> El {
+        let list = site.child("bands");
+        let rows = step["bands"].as_array().cloned().unwrap_or_default();
+        let mut panel = column()
+            .child(shell::kicker(self.k, "Results, best first"))
+            .child(shell::prose(
+                self.k,
+                "The first one that fits is the result. Give the last one no number, so it takes the rest.",
+            ));
+        for (i, row) in rows.iter().enumerate() {
+            let at = list.child(i);
+            let place = at.clone();
+            panel = panel
+                .child(self.words(
+                    &at.key("label"),
+                    "Name of the result",
+                    through(row, "label"),
+                    move |s, words| place.put(s, "label", json!(words)),
+                ))
+                .child(self.maybe(
+                    &at,
+                    row,
+                    "from",
+                    "From this number up",
+                    known,
+                    literal("number", 1),
+                ))
+                .child(self.maybe(
+                    &at,
+                    row,
+                    "when",
+                    "Also only when",
+                    known,
+                    literal("boolean", 1),
+                ));
+            if i > 0 {
+                let all = list.clone();
+                panel = panel.child(press(
+                    self.k,
+                    "Move this result up",
+                    at.key("up"),
+                    false,
+                    move |s| {
+                        all.edit(s, |rows| {
+                            if let Some(rows) = rows.as_array_mut().filter(|rows| i < rows.len()) {
+                                rows.swap(i, i - 1);
+                            }
+                        });
+                    },
+                ));
+            }
+            let all = list.clone();
+            panel = panel.child(press(
+                self.k,
+                "Remove this result",
+                at.key("remove"),
+                false,
+                move |s| all.drop_row(s, i),
+            ));
+        }
+        let new = (1..)
+            .map(|n| format!("result-{n}"))
+            .find(|id| rows.iter().all(|row| row["id"] != id.as_str()))
+            .unwrap_or_default();
+        let place = site.clone();
+        panel.child(press(
+            self.k,
+            "Add a result",
+            site.key("bands"),
+            false,
+            move |s| {
+                place.edit(s, |step| {
+                    if !step["bands"].is_array() {
+                        step["bands"] = json!([]);
+                    }
+                    if let Some(rows) = step["bands"].as_array_mut() {
+                        // The best result stays on top, so a new one starts there.
+                        rows.insert(0, band(&new, 1));
+                    }
+                });
+            },
+        ))
+    }
+
+    /// The grades given so far, each with the results it can give.
+    fn grades(&self, known: &Bindings) -> Vec<(String, String, Value)> {
+        let mut rows = vec![];
+        for (id, row) in known.iter().filter(|(_, row)| row.kind == "grade") {
+            let name = id.strip_prefix("graded.").unwrap_or(id);
+            let step = self.pick_step(name);
+            let results = match step["op"] == "pay" {
+                true => pay::ways(&step),
+                false => contests::bands(&step),
+            };
+            for (band, label) in results {
+                rows.push((
+                    format!("{name}/{band}"),
+                    format!("{} · {label}", row.label),
+                    json!({"graded": name, "is": band}),
+                ));
+            }
+        }
+        rows
+    }
+
+    /// The first result a rule could ask about.
+    pub(super) fn first_grade(&self, known: &Bindings) -> Option<Value> {
+        self.grades(known).into_iter().next().map(|row| row.2)
+    }
+
+    /// Whether a grade gave one result.
+    pub(super) fn which_result(
+        &self,
+        site: &Site,
+        node: &Value,
+        known: &Bindings,
+        store: impl Fn(&mut Studio, Value) + Clone + 'static,
+    ) -> El {
+        let rows = self.grades(known);
+        let listed: Vec<_> = (rows.iter())
+            .map(|(key, label, _)| (key.clone(), label.clone()))
+            .collect();
+        chooser(
+            self.s,
+            self.k,
+            &site.key("graded"),
+            "The result is",
+            &listed,
+            &format!("{}/{}", through(node, "graded"), through(node, "is")),
+            move |s, pick| {
+                if let Some((_, _, node)) = rows.iter().find(|(key, _, _)| key == pick) {
+                    store(s, node.clone());
+                }
+            },
+        )
+    }
+
     /// One seat chooses: the acting player, or one named by where it sits.
-    fn who_picks(&self, site: &Site, step: &Value, known: &Bindings) -> El {
+    pub(super) fn who_picks(&self, site: &Site, step: &Value, label: &str, known: &Bindings) -> El {
         let now = through(&step["ask"], "who");
         let place = site.clone();
         let panel = column().child(chooser(
             self.s,
             self.k,
             &site.key("ask"),
-            "Who chooses",
+            label,
             &choices(WHO),
             now,
             move |s, who| {

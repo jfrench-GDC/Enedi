@@ -5,8 +5,13 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 
 mod on_a_board;
+mod sealed;
+mod teams_and_roles;
 mod tricks;
+mod what_changes;
+mod what_is_answered;
 mod what_is_picked;
+mod what_it_costs;
 mod who_answers;
 mod whose_turn;
 

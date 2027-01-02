@@ -54,7 +54,7 @@ impl Runner {
         if found.is_empty() {
             return self.aimed(step, &key, None, (0, 0));
         }
-        let mut given = self.given(&key);
+        let mut given = self.answer_kept(&key);
         if stay && given == STAY {
             return self.aimed(step, &key, None, (0, 0));
         }
@@ -161,7 +161,7 @@ impl Runner {
         let stay = step["optional"] == true;
         let given = match areas.is_empty() {
             true => Value::Null,
-            false => self.given(key),
+            false => self.answer_kept(key),
         };
         let none = Area {
             place: String::new(),

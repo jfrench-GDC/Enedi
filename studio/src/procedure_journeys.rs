@@ -17,8 +17,12 @@ use rune::TextEdit;
 mod boards;
 #[path = "procedure_cards.rs"]
 mod cards;
+#[path = "procedure_changes.rs"]
+mod changes;
 #[path = "procedure_rounds.rs"]
 mod rounds;
+#[path = "procedure_teams.rs"]
+mod teams;
 
 const TOPIC: &str = "@engine.play.topic";
 const OPEN_ROW: &str = "@engine.play.open";
@@ -53,6 +57,7 @@ enum From {
     Features,
     Encounters,
     Cast,
+    Variants,
     /// Actions that roll, by the id they play under.
     Rolls,
 }
@@ -670,6 +675,9 @@ const DEAL: &[Field] = &[
     One("from", "From", From::Piles, false),
     One("to", "To", From::Piles, false),
     Number("count", "Cards", 1, 20),
+    Maybe("least", "Only with this many players or more", 1, 20),
+    Maybe("most", "Only with this many players or fewer", 1, 20),
+    One("variant", "Only in this variant", From::Variants, true),
 ];
 fn blank_deal() -> Value {
     json!({"from": "", "to": "", "count": 1})
@@ -1070,8 +1078,10 @@ fn blank_defeat() -> Value {
 }
 
 const TOPICS: &[(&str, &str)] = &[
-    ("turns", "Turns"),
+    ("turns", "Setup and turns"),
     ("boards", "Boards"),
+    ("teams", "Teams and roles"),
+    ("changes", "Changing values"),
     ("travel", "Travel"),
     ("growth", "Growth"),
     ("talk", "Talk"),
@@ -1286,7 +1296,7 @@ fn write(s: &mut Studio, path: &str, value: Option<Value>) {
     }
     let mut doc = Value::Object(document_map(s));
     put(&mut doc, &steps, value);
-    if !matches!(steps[0], "turns" | "boards" | "tricks") {
+    if !matches!(steps[0], "turns" | "setup" | "boards" | "table" | "tricks") {
         doc["journeys"]["version"] = json!(journeys::VERSION);
     }
     if let Some(map) = doc.as_object_mut() {
@@ -1358,6 +1368,7 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
         )),
         From::Tracks => named(&doc["tracks"]),
         From::Facts => named(&doc["facts"]),
+        From::Variants => enedi_core::setup::variants(doc),
         From::Statuses => named(&doc["conditions"]),
         From::Climates if story(s).is_some() => named(&play["climates"]),
         From::Climates => {
@@ -1451,6 +1462,7 @@ fn home(from: From) -> &'static str {
         From::Tracks => "No clocks yet. Add a track on the Tracks tab.",
         From::Facts => "No facts yet. Add one on the Tracks tab.",
         From::Statuses => "No statuses yet. Name one under World.",
+        From::Variants => "No variants yet. Add one under Setup and turns.",
         From::Climates => "No climates yet. Name one under World.",
         From::Places => "No places yet. Name one under Travel.",
         From::Items => "No items yet. Name one under Kit.",
@@ -2556,6 +2568,10 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
         body = body.child(rounds::page(s, k, &doc));
     } else if open == "boards" {
         body = body.child(boards::page(s, k, &doc));
+    } else if open == "teams" {
+        body = body.child(teams::page(s, k));
+    } else if open == "changes" {
+        body = body.child(changes::page(s, k));
     } else if open == "tricks" {
         body = body.child(cards::page(s, k, &doc));
     } else if open == "travel" {
@@ -2625,6 +2641,7 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
 // --- Try it: the same executor, offers and deal as a live table ---
 
 const TRY_SEED: &str = "@engine.play.seed";
+const TRY_VARIANT: &str = "@engine.play.variant";
 const TRY_SEAT: &str = "@engine.play.seat";
 const TRY_TOLD: &str = "@engine.play.told";
 
@@ -2733,7 +2750,14 @@ fn start_table(s: &mut Studio) {
     let doc = document(s);
     let seed = focus(s, TRY_SEED);
     let seed = if seed.is_empty() { "1" } else { &seed };
-    match Desk::new(&doc, cast(s, &doc), seed) {
+    let picked = focus(s, TRY_VARIANT);
+    // A variant taken out since is no longer one to play.
+    let variant = enedi_core::setup::variants(&doc)
+        .into_iter()
+        .find(|(id, _)| *id == picked)
+        .map_or(String::new(), |(id, _)| id);
+    let opened = Desk::new(&doc, cast(s, &doc), seed).and_then(|desk| desk.set_up(&variant));
+    match opened {
         Ok(desk) => {
             keep_table(s, &doc.to_string(), &desk);
             remember(s, TRY_TOLD, "");
@@ -2817,6 +2841,24 @@ fn try_it(s: &Studio, k: &Kit, doc: &Value) -> El {
                 start_table,
             )),
     );
+    let variants = enedi_core::setup::variants(doc);
+    if !variants.is_empty() {
+        let mut list = vec![(String::new(), "The plain game".to_string())];
+        list.extend(variants);
+        body = body.child(pickers::choice_chips(
+            k,
+            "Variant",
+            "play-try-variant",
+            &list,
+            &[focus(s, TRY_VARIANT)],
+            |s, id| {
+                remember(s, TRY_VARIANT, id);
+                if !focus(s, &try_key(s)).is_empty() {
+                    start_table(s);
+                }
+            },
+        ));
+    }
     if !doc["journeys"]["travel"].is_null() {
         let places = named(&s.world_view()["places"]);
         for who in cast(s, doc).iter().filter(|who| who.kind != "pc") {
@@ -2855,8 +2897,9 @@ fn try_it(s: &Studio, k: &Kit, doc: &Value) -> El {
         .iter()
         .filter(|row| row.kind == "pc")
         .collect();
-    let asked = desk.asking().map(str::to_string);
-    let picked = asked.unwrap_or_else(|| focus(s, TRY_SEAT));
+    let chosen = focus(s, TRY_SEAT);
+    let asked = desk.asking().filter(|_| !desk.waits_for(&chosen));
+    let picked = asked.map_or(chosen.clone(), str::to_string);
     let Some(seat) = seats
         .iter()
         .find(|row| row.id == picked)
@@ -2985,6 +3028,7 @@ fn offer_row(s: &Studio, k: &Kit, seat: &str, offer: &Value) -> El {
 fn screen(k: &Kit, panel: &Value) -> El {
     let mut lines: Vec<String> = Vec::new();
     lines.extend(panel["turn"]["says"].as_str().map(str::to_string));
+    lines.extend(rows_of(&panel["table"]).map(|row| crate::desk::place_line(row, &pretty)));
     let journey = &panel["journey"];
     if let Some(place) = journey["place"]["name"].as_str() {
         let climate = journey["climate"]["label"].as_str();

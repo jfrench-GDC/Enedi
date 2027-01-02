@@ -739,3 +739,24 @@ fn a_case_sets_a_board_up_and_says_where_the_pieces_end() {
         assert!(out.reason.contains(says), "{says}: {}", out.reason);
     }
 }
+
+#[test]
+fn a_case_locks_in_sealed_answers_and_acts_on_them_in_order() {
+    let mut book = book();
+    let rows = book.pointer_mut("/mechanics/procedures/procedures");
+    rows.and_then(Value::as_array_mut).unwrap().push(json!({
+        "id": "bids", "label": "Bids", "actor": "self", "player_action": true, "inputs": [],
+        "automation_level": "automated", "outputs": [], "steps": [
+            {"op": "choice", "as": "bid", "type": "number", "prompt": "Bid", "ask": {"who": "everyone"},
+             "sealed": {"change": true, "amount": {"from": {"lit": 0}, "to": {"lit": 5}}}},
+            {"op": "each_answer", "asked": "bid", "as": "best", "order": "answer", "steps": [
+                {"op": "branch", "when": {"calc": "eq", "of": [{"ref": "best.place"}, {"lit": 1}]},
+                 "then": [{"op": "adjust", "resource": "picks", "amount": {"ref": "best"}}], "else": []}]}
+        ]}));
+    let bids = json!({"rule": "procedures.bids", "answers": [
+        {"who": "bo", "value": 1}, {"who": "bo", "value": 4}, {"who": "bo", "option": "lock"},
+        {"who": "ada", "value": 3}, {"who": "ada", "option": "lock"}]});
+    let out = run(&book, &case(bids));
+    assert_eq!(out.changes.len(), 1, "{out:#?}");
+    assert_eq!(change(&out, "bo", "resource.picks"), (&json!(2), &json!(6)));
+}

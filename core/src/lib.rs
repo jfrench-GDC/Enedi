@@ -18,10 +18,12 @@ mod catalogues;
 pub mod character_brief;
 pub mod checks;
 pub mod clocks;
+pub mod commitments;
 mod compiler;
 #[cfg(not(target_arch = "wasm32"))]
 mod connections;
 pub mod content;
+pub mod contests;
 pub mod creation_plan;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desk_voice;
@@ -56,6 +58,7 @@ pub mod measure;
 pub mod media;
 pub mod migration;
 pub mod model;
+pub mod modifiers;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_desk;
 #[cfg(not(target_arch = "wasm32"))]
@@ -68,6 +71,7 @@ pub mod pack_harvest;
 pub mod pack_launch;
 pub mod packages;
 pub mod past_commands;
+pub mod payments;
 pub mod piles;
 mod place_sounds;
 pub mod platform;
@@ -79,6 +83,7 @@ pub mod rehearsal;
 pub(crate) mod remembered;
 pub mod replay;
 pub mod resolution;
+pub mod responses;
 pub mod rule_cases;
 pub mod rule_index;
 pub mod rule_words;
@@ -95,6 +100,7 @@ pub mod seat_view;
 pub mod seats;
 pub mod selection;
 pub mod session_host;
+pub mod setup;
 pub mod sheet;
 pub mod source;
 mod staged;
@@ -111,6 +117,7 @@ pub mod table_cli;
 mod table_facts;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
+pub mod teams;
 pub mod try_it;
 pub mod turns;
 #[cfg(not(target_arch = "wasm32"))]

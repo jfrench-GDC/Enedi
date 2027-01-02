@@ -32,6 +32,7 @@ pub struct Desk {
     document: Value,
     people: Vec<Person>,
     seed: String,
+    variant: String,
     state: Map<String, Value>,
     facts: BTreeMap<String, BTreeSet<String>>,
     /// The question a player still has to answer.
@@ -70,24 +71,38 @@ impl Desk {
         })
     }
 
+    /// Play this variant, or the plain game. A table these rules cannot serve is
+    /// refused here, before anything is dealt.
+    pub fn set_up(mut self, variant: &str) -> Result<Self, String> {
+        match crate::setup::refuses(&self.document, self.seats().len(), variant) {
+            Some(why) => Err(why),
+            None => {
+                self.variant = variant.into();
+                Ok(self)
+            }
+        }
+    }
+
     /// The document with every pile as this table opens it: shuffled and dealt.
     /// A page that tries one written action starts from the hands players get.
     pub fn dealt(&self) -> Result<Value, String> {
         let mut document = self.document.clone();
+        // The same rules, with who is in which team.
+        let marked = self.session("")["document"].take();
         let seats: Vec<String> = self.seats().iter().map(|seat| seat.to_string()).collect();
         let view = self.view(seats.first().map_or("", String::as_str));
         let view = super::offer::seat(&view)?;
         let zones = view["zones"].as_object().cloned().unwrap_or_default();
         for zone in document["zones"].as_array_mut().into_iter().flatten() {
             let id = zone["id"].as_str().unwrap_or("").to_string();
-            if !crate::piles::personal(zone) {
+            if !crate::piles::personal(zone) && !crate::piles::of_team(zone) {
                 if let Some(cards) = zones.get(&id) {
                     zone["initial"] = cards.clone();
                 }
                 continue;
             }
             for seat in &seats {
-                let key = crate::piles::stored_key(&self.document, &zones, &id, seat);
+                let key = crate::piles::stored_key(&marked, &zones, &id, seat);
                 if let Some(cards) = zones.get(&key) {
                     zone["starts"][seat] = cards.clone();
                 }
@@ -113,6 +128,12 @@ impl Desk {
             .find(|seat| questions::waits_for(pause, seat) == Some(true))
     }
 
+    /// Whether the open question still waits for this seat's answer.
+    pub fn waits_for(&self, seat: &str) -> bool {
+        let open = self.open.as_ref();
+        open.is_some_and(|open| questions::waits_for(&open["pause"], seat) == Some(true))
+    }
+
     fn place(&self, person: &Person) -> String {
         self.state
             .get("journey")
@@ -128,6 +149,9 @@ impl Desk {
     fn journey(&self) -> Value {
         let mut journey = self.state.get("journey").cloned().unwrap_or(json!({}));
         journey["seed"] = json!(self.seed);
+        if !self.variant.is_empty() {
+            journey["variant"] = json!(self.variant);
+        }
         journey["cast"] = Value::Object(
             self.people
                 .iter()
@@ -143,11 +167,24 @@ impl Desk {
     }
 
     fn seats(&self) -> Vec<&str> {
-        self.people
+        let players = self.people.iter().filter(|person| person.kind == "pc");
+        let mut seats: Vec<&str> = players.map(|person| person.id.as_str()).collect();
+        let names: Vec<String> = seats.iter().map(|seat| seat.to_string()).collect();
+        let order = crate::setup::seated(&self.document, &self.seed, &names);
+        let first = seats
             .iter()
-            .filter(|person| person.kind == "pc")
-            .map(|person| person.id.as_str())
-            .collect()
+            .position(|seat| order.first().is_some_and(|first| first == seat));
+        seats.rotate_left(first.unwrap_or(0));
+        seats
+    }
+
+    /// Who sits here, in which team and role, and who plays whom.
+    fn seating(&self) -> Value {
+        let seats: Vec<String> = self.seats().iter().map(|seat| seat.to_string()).collect();
+        let kept = self.state.get("seating").unwrap_or(&Value::Null);
+        let mut seating = crate::seats::seating(kept, &seats);
+        crate::teams::start(&self.document, &mut seating, &self.seed, &seats);
+        seating
     }
 
     /// What each seat's dice are now. Nobody here has a sheet to bring them on.
@@ -202,10 +239,14 @@ impl Desk {
             .collect();
         let here = self.people.iter().find(|person| person.id == actor);
         let kept = |key: &str, empty: Value| self.state.get(key).cloned().unwrap_or(empty);
+        let mut seating = crate::teams::seen(&self.document, &self.seating(), actor);
+        seating["turn"] = self.turn();
+        let mut marked = json!({"zones": self.list("zones")});
+        crate::teams::mark_piles(&mut marked, &self.seating());
         // Before a character's first action they hold what the rules give them.
         let held = self.state.get("zones").and_then(Value::as_object).cloned();
         let mut piles = held.unwrap_or_else(|| crate::staged::shared_piles(&self.document));
-        crate::piles::seed_personal(&self.document, &mut piles, actor);
+        crate::piles::seed_personal(&marked, &mut piles, actor);
         let mut view = json!({
             "actor": actor, "kind": here.map_or("", |person| &person.kind), "present": here.is_some(),
             "alive": true, "ended": false,
@@ -214,7 +255,7 @@ impl Desk {
             "scene_actors": people,
             "procedures": self.document["procedures"], "instruments": self.list("instruments"),
             "resources": self.by_id("resources"), "tracks": self.by_id("tracks"),
-            "zones": piles, "zone_meta": self.list("zones"),
+            "zones": piles, "zone_meta": marked["zones"],
             "cards": crate::piles::seed_cards(&crate::piles::live_doc(&self.document, &kept("cards", Value::Null))),
             "presents": self.document["presents"],
             "values": kept("values", json!({})), "conditions": kept("conditions", json!([])),
@@ -223,12 +264,13 @@ impl Desk {
             "done_procs": kept("done_procs", json!([])), "dice": self.dice(),
             "journeys": self.document["journeys"], "journey": self.journey(),
             "turns": self.document["turns"], "tricks": self.document["tricks"],
-            "seating": {"order": self.seats(), "turn": self.turn()},
+            "table": self.document["table"], "seating": seating,
         });
         if crate::boards::play::used(&self.document) {
             view["boards"] = self.document["boards"].clone();
             view["on_boards"] = crate::boards::unseen::seen(&self.document, &self.boards(), actor);
         }
+        view["sealed"] = crate::commitments::left(&kept("sealed", Value::Null));
         if let Some(open) = &self.open {
             let mut open = open.clone();
             if open["pause"]["pick"].is_object() {
@@ -265,6 +307,9 @@ impl Desk {
     fn session(&self, actor: &str) -> Value {
         let mut session = Value::Object(self.state.clone());
         session["document"] = self.document.clone();
+        let seating = self.seating();
+        crate::teams::mark_piles(&mut session["document"], &seating);
+        session["seating"] = seating;
         session["dice"] = self.dice();
         session["journey"] = self.journey();
         session["seats"] = json!(self.seats());
@@ -281,6 +326,7 @@ impl Desk {
         let read = |raw: String| -> Result<Value, String> {
             serde_json::from_str(&raw).map_err(|err| err.to_string())
         };
+        let heard = crate::commitments::heard(&session);
         let mut body = read(crate::executor::apply_command(
             &session.to_string(),
             &command.to_string(),
@@ -324,6 +370,11 @@ impl Desk {
             &command.to_string(),
         )?)?;
         self.bench.keep(&body);
+        // Also where the rule goes on to ask something else.
+        told.says = crate::commitments::told(&body, heard, |seat| {
+            let found = self.people.iter().find(|person| person.id == seat);
+            found.map_or(seat, |person| &person.name).to_string()
+        });
         match body["status"].as_str().unwrap_or("") {
             "completed" | "ticked" => {
                 if let Some(state) = body["receipt"]["state"].as_object() {
@@ -345,7 +396,7 @@ impl Desk {
                     }
                 }
                 told.success = body["outputs"]["success"].as_bool();
-                told.says = spoken(&body);
+                told.says.extend(spoken(&body));
             }
             "waiting_choice" | "waiting_reaction" | "waiting_participant" => {
                 if let Some(state) = body["receipt"]["state"].as_object() {
@@ -394,7 +445,11 @@ impl Desk {
                 .rsplit('-')
                 .next()
                 .and_then(|at| at.parse::<usize>().ok());
-            let choice = if action.ends_with("-write") && open["pause"]["write"].is_i64() {
+            let pressed = json!({"actor": actor, "text": words});
+            let sealed = crate::commitments::pressed(&open["pause"], "try", action, &pressed);
+            let choice = if let Some(choice) = sealed {
+                choice
+            } else if action.ends_with("-write") && open["pause"]["write"].is_i64() {
                 json!({"text": words})
             } else if action.ends_with("-pick") && open["pause"]["pick"].is_object() {
                 let picked: Value = serde_json::from_str(words).unwrap_or(Value::Null);
@@ -426,7 +481,7 @@ impl Desk {
         }
         if matches!(action, "end-turn" | "pass-turn") {
             let mut command = json!({"schema": 1, "type": "end_turn", "actor": actor, "facts": facts,
-                "view": {"seats": self.view(actor)["seats"]}});
+                "view": self.view(actor)});
             if action == "pass-turn" {
                 command["pass"] = json!(true);
             }

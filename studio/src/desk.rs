@@ -3635,6 +3635,41 @@ fn authored_resources(k: &Kit, authored: &Value) -> El {
     if any {
         column = column.child(plates);
     }
+    for worked in array(authored, "derived") {
+        let now = match &worked["current"] {
+            Value::Bool(true) => "Yes".to_string(),
+            Value::Bool(false) => "No".to_string(),
+            now => now.to_string(),
+        };
+        let line = format!("{}: {now}", authored_label(&worked, "label"));
+        let why = string(&worked, "why");
+        let mut lines = col()
+            .w_full()
+            .gap(2.0)
+            .key(format!("authored-derived-{}", string(&worked, "id")))
+            .child(shell::prose(k, &line));
+        // One that nothing changes needs no account of itself.
+        if why.contains(',') {
+            lines = lines.child(shell::prose(k, &why));
+        }
+        column = column.child(lines);
+    }
+    for pot in array(authored, "pots") {
+        let held = array(&pot, "rows");
+        let held = held.iter().map(|row| {
+            let (who, what) = (string(row, "who"), string(row, "what"));
+            format!("{who} {} {what}", int_of(row, "amount"))
+        });
+        let held = held.collect::<Vec<_>>().join(", ");
+        let locked = if truth(&pot, "locked") {
+            " · Locked"
+        } else {
+            ""
+        };
+        let line = format!("{}{locked}: {held}", authored_label(&pot, "label"));
+        let key = format!("authored-pot-{}", string(&pot, "id"));
+        column = column.child(shell::prose(k, &line).key(key));
+    }
     let tracks = array(authored, "tracks");
     if !tracks.is_empty() {
         column = column.child(shell::kicker(k, "Tracks & clocks"));
@@ -3896,7 +3931,11 @@ fn authored_words(s: &Studio, k: &Kit, action: &Value, key: &str) -> El {
     let line = s.drafts.get(key).unwrap_or(&blank);
     let most = int_of(action, "write");
     let left = most - line.text.trim().chars().count() as i64;
-    let help = if left < 0 {
+    let limits = &action["number"];
+    let help = if limits.is_object() {
+        let (from, to) = (int_of(limits, "from"), int_of(limits, "to"));
+        format!("A whole number from {from} to {to}")
+    } else if left < 0 {
         format!("{} letters too long", -left)
     } else {
         format!("{left} letters left")
@@ -3921,6 +3960,66 @@ fn authored_words(s: &Studio, k: &Kit, action: &Value, key: &str) -> El {
         .child(shell::prose(k, &help))
 }
 
+/// One character's place at the table in words: its team, the role that is
+/// known, who plays it, and whether it is out.
+pub(crate) fn place_line(row: &Value, name: &dyn Fn(&str) -> String) -> String {
+    let id = string(row, "id");
+    let mut parts = vec![name(&id)];
+    for part in ["team", "role"] {
+        parts.extend(row[part].as_str().map(str::to_string));
+    }
+    if let Some(player) = row["player"].as_str().filter(|player| *player != id) {
+        parts.push(format!("played by {}", name(player)));
+    }
+    if row["out"] == true {
+        parts.push("out of the game".into());
+    }
+    parts.join(" · ")
+}
+
+/// Who is at the table, where the book has teams, roles or standing in, and a
+/// button for each character this player may play besides the one shown.
+fn authored_places(s: &Studio, k: &Kit, state: &Value, authored: &Value) -> Option<El> {
+    let rows = array(authored, "table");
+    if rows.is_empty() {
+        return None;
+    }
+    let seats = array(state, "seats");
+    let name = |id: &str| {
+        let seat = seats.iter().find(|seat| string(seat, "id") == id);
+        let known = seat.map(|seat| string(seat, "name")).unwrap_or_default();
+        if known.is_empty() {
+            id.to_string()
+        } else {
+            known
+        }
+    };
+    let playing = string(state, "seat");
+    let mut places = col()
+        .w_full()
+        .gap(4.0)
+        .key("authored-table")
+        .child(shell::kicker(k, "At the table"));
+    for place in &rows {
+        places = places.child(shell::prose(k, &place_line(place, &name)));
+        let id = string(place, "id");
+        if s.desk_face == DeskFace::Player && place["mine"] == true && id != playing {
+            let sent = id.clone();
+            places = places.child(
+                Button::new(format!("Play as {}", name(&id)))
+                    .variant(ButtonVariant::Outline)
+                    .disabled(crate::table::busy())
+                    .on_press(move |s: &mut Studio| {
+                        s.desk_act("/api/seats/claim", serde_json::json!({"seat": sent}))
+                    })
+                    .build(k)
+                    .key(format!("authored-play-as-{id}")),
+            );
+        }
+    }
+    Some(places)
+}
+
 fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, preview: bool) -> El {
     let mut column = col().w_full().gap(8.0).key("authored-actions");
     let pending = preview || crate::table::busy() || truth(state, "turn_pending");
@@ -3943,6 +4042,9 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
             pending || preview,
             pick,
         ));
+    }
+    if let Some(places) = authored_places(s, k, state, authored) {
+        column = column.child(places);
     }
     // A player's own dice stay in view below the page.
     if s.desk_face != DeskFace::Player {

@@ -136,6 +136,7 @@ const READABLE: &[&str] = &[
     "resources",
     "tracks",
     "values",
+    "derived",
     "rules",
     "conditions",
     "zones",
@@ -787,6 +788,9 @@ impl Reader {
             "resources",
             "tracks",
             "values",
+            "derived",
+            "modifiers",
+            "pots",
             "conditions",
             "zones",
             "dice",
@@ -1025,6 +1029,8 @@ impl Reader {
             "resource" => self.to(from, how, &["resources"], id, path),
             "track" => self.to(from, how, &["tracks"], id, path),
             "value" => self.to(from, how, &["values", "rules"], id, path),
+            "derived" => self.to(from, how, &["derived"], id, path),
+            "condition" => self.to(from, how, &["conditions"], id, path),
             "zone" => self.to(from, how, &["zones"], id, path),
             "card" => self.to(from, how, &["cards"], id, path),
             "regions" => self.to(from, how, &["boards"], id, path),
@@ -1041,6 +1047,14 @@ impl Reader {
                 }
             }
             Value::Object(map) => {
+                self.field(from, how, &["pots"], node, "pot", path);
+                if map.contains_key("pot") || map.contains_key("amount") {
+                    // A price, or what a pot holds of one thing.
+                    self.field(from, how, &["resources"], node, "resource", path);
+                }
+                if let Some(name) = named(node, "item") {
+                    self.name(from, how, name, &under(path, "item"));
+                }
                 if let Some(name) = named(node, "ref") {
                     self.name(from, how, name, &under(path, "ref"));
                 } else if map.contains_key("lit") && !map.contains_key("calc") {
@@ -1111,6 +1125,10 @@ impl Reader {
                 link(self, "track", Changes, &["tracks"]);
             }
             "advance" => link(self, "track", Changes, &["tracks"]),
+            "pot" => {
+                link(self, "pot", Changes, &["pots"]);
+                link(self, "resource", Changes, RES);
+            }
             "condition" => {
                 let key = if step["id"].is_string() { "id" } else { "as" };
                 self.field(from, Changes, &["conditions"], step, key, path);
@@ -1257,6 +1275,13 @@ impl Reader {
                     self.to(from, How::Reads, &[list], name, &under(&at, "name"));
                 }
             }
+        }
+        let to = under(&under(path, "responds"), "to");
+        for (at, event) in rows(&row["responds"], "to") {
+            // It can answer another answer, which it names.
+            let other = event.as_str().and_then(|id| id.strip_prefix("response."));
+            let list = &["procedures"];
+            self.to(from, How::Needs, list, other.unwrap_or(""), &under(&to, at));
         }
         self.steps(from, &row["steps"], &under(path, "steps"));
     }
@@ -1505,6 +1530,24 @@ impl Reader {
                 self.add(&from, Reads, format!("rules.{id}"), &path);
             }
         }
+        for (at, row) in rows(document, "derived") {
+            let from = format!("derived.{}", named(row, "id").unwrap_or(""));
+            let path = under(&under(doc, "derived"), at);
+            self.expression(&from, Reads, &row["base"], &under(&path, "base"));
+        }
+        for (at, row) in rows(document, "modifiers") {
+            let from = format!("modifiers.{}", named(row, "id").unwrap_or(""));
+            let path = under(&under(doc, "modifiers"), at);
+            self.field(&from, Changes, &["derived"], row, "on", &path);
+            let of = row["of"].as_array().into_iter().flatten().enumerate();
+            for (at, id) in of.filter_map(|(at, id)| Some((at, id.as_str()?))) {
+                let at = under(&under(&path, "of"), at);
+                self.to(&from, Changes, &["modifiers"], id, &at);
+            }
+            for key in ["by", "when"] {
+                self.expression(&from, Reads, &row[key], &under(&path, key));
+            }
+        }
         for list in ["resources", "tracks"] {
             for (at, row) in rows(document, list) {
                 let from = format!("{list}.{}", named(row, "id").unwrap_or(""));
@@ -1695,14 +1738,17 @@ impl Reader {
             let phase = format!("phases.{}", named(row, "id").unwrap_or(""));
             let path = under(at, slot);
             self.expression(&phase, How::Reads, &row["order"], &under(&path, "order"));
-            let listed = row["actions"].as_array();
-            let allows: Vec<(String, String)> = match listed {
-                Some(list) => (list.iter().enumerate())
-                    .filter_map(|(n, id)| {
-                        let at = under(&under(&path, "actions"), n);
-                        Some((format!("offers.{}", id.as_str()?), at))
-                    })
-                    .collect(),
+            // What is open after a pass may be listed apart.
+            let listed = |key: &str| -> Vec<(String, String)> {
+                let rows = row[key].as_array().into_iter().flatten().enumerate();
+                rows.filter_map(|(n, id)| {
+                    let at = under(&under(&path, key), n);
+                    Some((format!("offers.{}", id.as_str()?), at))
+                })
+                .collect()
+            };
+            let allows: Vec<(String, String)> = match row["actions"].as_array() {
+                Some(_) => [listed("actions"), listed("after_pass")].concat(),
                 None => (self.index.entries.values())
                     .filter(|entry| entry.kind == "offers")
                     .map(|entry| (entry.key.clone(), path.clone()))

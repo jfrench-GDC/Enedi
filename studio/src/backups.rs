@@ -214,7 +214,7 @@ impl Studio {
 /// The button on the Play page.
 pub fn button(s: &Studio, k: &Kit) -> El {
     Button::new("Backups")
-        .variant(ButtonVariant::Ghost)
+        .variant(ButtonVariant::Outline)
         .disabled(s.table.scenario.is_none())
         .help("Back up this campaign, or restore one")
         .on_press(|s: &mut Studio| s.open_backups())

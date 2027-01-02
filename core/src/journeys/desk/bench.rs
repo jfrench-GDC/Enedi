@@ -171,8 +171,15 @@ impl Desk {
         Ok(())
     }
 
-    fn seating(&self) -> Value {
-        json!({"order": self.seats(), "turn": self.turn()})
+    /// Who sits here and where the round stands, with its order worked out.
+    fn round(&self) -> Value {
+        self.at_turn(self.turn())
+    }
+
+    fn at_turn(&self, turn: Value) -> Value {
+        let mut seating = self.seating();
+        seating["turn"] = turn;
+        seating
     }
 
     /// Where a number or a clock is kept.
@@ -291,13 +298,11 @@ impl Desk {
                     return Err(gone(&format!("a phase ({})", row.id)));
                 }
                 let round = row.value.as_u64().unwrap_or(1).max(1);
-                self.state.insert(
-                    "seating".into(),
-                    json!({"turn": {"round": round, "phase": row.id}}),
-                );
+                let begun = self.at_turn(json!({"round": round, "phase": row.id}));
+                self.state.insert("seating".into(), begun);
                 // Whoever acts before them has had their turn.
                 for _ in 0..self.people.len() {
-                    let seating = self.seating();
+                    let seating = self.round();
                     let now = turns::now(&self.document, &seating, &[]);
                     let now = now.ok_or("A case with turns needs a player")?;
                     if row.who.is_empty() || now.acting().contains(&row.who.as_str()) {
@@ -305,7 +310,8 @@ impl Desk {
                     }
                     let first = now.acting().first().map_or("", |seat| *seat).to_string();
                     let (turn, _) = now.end(&first, false);
-                    self.state.insert("seating".into(), json!({ "turn": turn }));
+                    let next = self.at_turn(turn);
+                    self.state.insert("seating".into(), next);
                 }
                 return Err(format!("{} has no turn in the {} phase", row.who, row.id));
             }
@@ -341,7 +347,10 @@ impl Desk {
                 None => json!([pause["recipient"]]),
             },
         };
-        let options: Vec<Value> = pause["options"]
+        // In a sealed question each seat has answers of its own.
+        let own = &pause["sealed"]["open"][who[0].as_str().unwrap_or("")];
+        let listed = if own.is_object() { own } else { pause };
+        let options: Vec<Value> = listed["options"]
             .as_array()
             .into_iter()
             .flatten()
@@ -349,9 +358,9 @@ impl Desk {
             .collect();
         Some(
             json!({"who": who, "prompt": pause["prompt"], "rule": pause["procedure"],
-            "options": options, "writes": pause["write"].is_i64(),
+            "options": options, "writes": listed["write"].is_i64(),
             "approval": pause["automation"].is_string(),
-            "number": pause["external"].is_object()}),
+            "number": pause["external"].is_object() || own["to"].is_i64()}),
         )
     }
 
@@ -400,7 +409,9 @@ impl Desk {
         let mut choice = choice.clone();
         if let Some(pick) = choice["option"].as_str() {
             let listed = question["options"].as_array().into_iter().flatten();
-            let known = listed.into_iter().any(|row| row["id"] == pick)
+            // The rules say what may be picked in a sealed question.
+            let known = pause["sealed"].is_object()
+                || listed.into_iter().any(|row| row["id"] == pick)
                 || pause["handles"]
                     .as_array()
                     .is_some_and(|rows| rows.iter().any(|row| row == pick))
@@ -495,7 +506,7 @@ impl Desk {
             let place = self.place(one);
             note(&one.id, "place".into(), json!(place));
         }
-        if let Some(now) = turns::now(&self.document, &self.seating(), &[]) {
+        if let Some(now) = turns::now(&self.document, &self.round(), &[]) {
             note("", format!("phase.{}", now.id()), json!(true));
             note("", "round".into(), json!(now.round));
             for who in now.acting() {
