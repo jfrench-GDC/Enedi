@@ -6,7 +6,7 @@
 //! order a player picked them in, unless the step turns them round. The front of a
 //! pile is what is drawn next, so turning a pile over needs no shuffle.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::card_layouts::rows;
 use crate::piles::{card_id, zone_meta};
@@ -53,15 +53,20 @@ fn copy_of(row: &Value) -> usize {
 pub fn remember(rows: &mut [Value], piles: &[Value]) {
     for row in rows.iter_mut().filter(|row| row["kind"] == "card") {
         let (copy, value) = (copy_of(row), named(row).1);
-        let mut same = piles.iter().filter(|card| card_id(card) == value);
-        if let (true, Some(card)) = (row["lay"].is_null(), same.nth(copy)) {
-            row["lay"] = card.clone();
+        let same: Vec<&Value> = (piles.iter())
+            .filter(|card| card_id(card) == value)
+            .collect();
+        if let (true, Some(card)) = (row["lay"].is_null(), same.get(copy)) {
+            let (card, copies) = ((*card).clone(), same.len());
+            row["lay"] = card;
+            row["copies"] = json!(copies);
         }
     }
 }
 
-/// Take the picked cards out of a pile, in the order they were picked. Copies of a
-/// card are told apart by how they lay when they were picked, then by their handles.
+/// Take the picked cards out of a pile, in the order they were picked. While a pile
+/// holds as many copies of a card as then, each is where its handle says, whatever was
+/// done to it since. After that, copies are told apart by how they lay.
 pub fn take(pile: &mut Vec<Value>, picked: &[&Value]) -> Result<Vec<Value>, String> {
     let mut places: Vec<Option<usize>> = vec![None; picked.len()];
     // The surest sign goes first for every card, so that no copy stands in for
@@ -76,9 +81,12 @@ pub fn take(pile: &mut Vec<Value>, picked: &[&Value]) -> Result<Vec<Value>, Stri
                 .collect();
             let own = same.get(copy_of(row)).copied();
             let free = |place: &usize| !places.contains(&Some(*place));
+            let all_there = row["copies"].as_u64() == Some(same.len() as u64);
             let as_it_lay = |place: &usize| pile[*place] == row["lay"];
             places[at] = match sign {
-                0 => own.filter(as_it_lay).filter(free),
+                0 => own
+                    .filter(|place| all_there || as_it_lay(place))
+                    .filter(free),
                 1 => same.into_iter().filter(as_it_lay).find(free),
                 2 => own.filter(free),
                 _ => same.into_iter().find(free),
@@ -208,7 +216,6 @@ fn step_faults(document: &Value, step: &Value) -> Vec<(&'static str, &'static st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn two_copies_of_a_card_are_told_apart() {
@@ -233,6 +240,15 @@ mod tests {
         let mut pile = vec![json!("coat"), worn.clone(), json!("coat")];
         assert_eq!(take(&mut pile, &[&rows[0]]).unwrap(), [worn]);
         assert_eq!(pile, ["coat", "coat"]);
+        // The copy itself changed, and another one now lies as it did.
+        let worn = json!({"id": "coat", "exhausted": true});
+        let mut pile = vec![worn.clone(), json!("coat"), json!("coat"), json!("coat")];
+        let taken = take(
+            &mut pile,
+            &[&json!({"id": "coat", "value": "coat", "lay": "coat",
+            "copies": 4})],
+        );
+        assert_eq!(taken.unwrap(), [worn]);
     }
 
     #[test]
