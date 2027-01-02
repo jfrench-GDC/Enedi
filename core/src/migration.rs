@@ -3037,6 +3037,7 @@ const PROCEDURE_OPS: &[&str] = &[
     "recheck",
     "contest",
     "grade",
+    "spin",
     "pay",
     "pot",
     "respond",

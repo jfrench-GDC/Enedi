@@ -277,7 +277,7 @@ fn nested(node: &Value, visit: &mut impl FnMut(&[Value])) {
     }
 }
 
-/// Whether the whole table may see the dice a procedure throws.
+/// Whether a worked out number rests on something only the GM sees.
 pub(crate) fn derived_for_the_gm(document: &Value, id: &str) -> bool {
     let flow = Flow {
         document,
@@ -287,6 +287,56 @@ pub(crate) fn derived_for_the_gm(document: &Value, id: &str) -> bool {
     flow.named(&format!("derived.{id}"), &Names::new()) == Seen::Gm
 }
 
+/// Whether looking ahead through a procedure would go by something its player may
+/// not know. The search ends at a step that it may not look into, so what comes
+/// after one does not count.
+pub(crate) fn ahead_of_secrets(document: &Value, procedure: &Value) -> bool {
+    fn told(flow: &Flow, node: &Value, depth: usize) -> Seen {
+        match node {
+            Value::String(text) => flow.named(text, &Names::new()),
+            Value::Array(rows) if is_steps(rows) => {
+                let clear = |step: &&Value| {
+                    let op = step["op"].as_str().unwrap_or("");
+                    crate::whole::CLEAR.contains(&op)
+                };
+                let seen = rows.iter().take_while(clear);
+                seen.map(|step| told(flow, step, depth))
+                    .max()
+                    .unwrap_or_default()
+            }
+            Value::Array(rows) => {
+                let seen = rows.iter().map(|row| told(flow, row, depth));
+                seen.max().unwrap_or_default()
+            }
+            Value::Object(map) => {
+                let own = |section: &str, key: &str| {
+                    declared(
+                        node[key].as_str().and_then(|id| flow.row(section, id)),
+                        false,
+                    )
+                };
+                let called = flow.row("procedures", node["procedure"].as_str().unwrap_or(""));
+                let called = called.filter(|_| node["op"] == "call" && depth < 8);
+                let called = called.map(|row| told(flow, &row["steps"], depth + 1));
+                let parts = map.values().map(|row| told(flow, row, depth));
+                let parts = parts.max().unwrap_or_default().max(flow.pot(node));
+                parts
+                    .max(own("resources", "resource"))
+                    .max(own("tracks", "track"))
+                    .max(called.unwrap_or_default())
+            }
+            _ => Seen::Table,
+        }
+    }
+    let flow = Flow {
+        document,
+        open: vec![],
+        contest: false,
+    };
+    told(&flow, &procedure["steps"], 0) == Seen::Gm
+}
+
+/// Whether the whole table may see the dice a procedure throws.
 pub(crate) fn open_dice(document: &Value, procedure: &str) -> bool {
     let mut flow = Flow {
         document,
