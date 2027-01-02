@@ -275,6 +275,8 @@ impl Desk {
         view["sealed"] = crate::commitments::left(&kept("sealed", Value::Null));
         view["observed"] = kept("observed", Value::Null);
         view["signals"] = kept("signals", Value::Null);
+        view["boards"] = kept("boards", Value::Null);
+        view["surfaces"] = self.document["surfaces"].clone();
         if let Some(open) = &self.open {
             let mut open = open.clone();
             if open["pause"]["pick"].is_object() {
@@ -530,6 +532,9 @@ impl Desk {
             } else if action.ends_with("-pick") && open["pause"]["pick"].is_object() {
                 let picked: Value = serde_json::from_str(words).unwrap_or(Value::Null);
                 json!({"picked": picked})
+            } else if action.ends_with("-launch") && open["pause"]["launch"].is_object() {
+                let push: Value = serde_json::from_str(words).unwrap_or(Value::Null);
+                json!({"push": push})
             } else {
                 index
                     .filter(|_| action.starts_with("answer-"))

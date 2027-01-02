@@ -68,6 +68,7 @@ mod play;
 #[cfg(not(target_arch = "wasm32"))]
 mod problems;
 mod procedure_ui;
+mod pushing;
 #[cfg(feature = "native")]
 mod recording;
 #[cfg(not(feature = "native"))]

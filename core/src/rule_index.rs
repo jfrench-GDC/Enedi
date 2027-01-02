@@ -791,6 +791,7 @@ impl Reader {
             "derived",
             "modifiers",
             "pots",
+            "surfaces",
             "conditions",
             "zones",
             "dice",
@@ -1117,6 +1118,7 @@ impl Reader {
                 link(self, "track", Changes, &["tracks"]);
             }
             "advance" => link(self, "track", Changes, &["tracks"]),
+            "launch" => link(self, "surface", Changes, &["surfaces"]),
             "pot" => {
                 link(self, "pot", Changes, &["pots"]);
                 link(self, "resource", Changes, RES);

@@ -27,6 +27,12 @@ pub fn offers(view: &str) -> Result<String, String> {
     if !pots.is_empty() {
         body["pots"] = json!(pots);
     }
+    let boards = crate::skill_tests::boards(&view["surfaces"], &view["boards"], |seat| {
+        name_of(view, seat)
+    });
+    if !boards.is_empty() {
+        body["boards"] = json!(boards);
+    }
     if let Some(journey) = crate::journeys::offer::summary(view) {
         body["journey"] = journey;
     }
@@ -43,6 +49,23 @@ pub fn offers(view: &str) -> Result<String, String> {
         body["table"] = json!(crate::teams::shown(view, &view["seating"], actor));
     }
     serde_json::to_string(&body).map_err(|err| err.to_string())
+}
+
+/// The question that has a player push a piece along a board.
+fn launch_row(view: &Value, decision: &str, pause: &Value) -> Option<Value> {
+    let board = pause["launch"].as_object()?;
+    let asked = text(pause.get("prompt"));
+    let asked = if asked.is_empty() {
+        "Push a piece"
+    } else {
+        &asked
+    };
+    let mut row = chip(&format!("answer-{decision}-launch"), asked, json!({}), "");
+    row["launch"] = json!(board);
+    for piece in row["launch"]["pieces"].as_array_mut().into_iter().flatten() {
+        piece["who"] = json!(name_of(view, piece["by"].as_str().unwrap_or("")));
+    }
+    Some(row)
 }
 
 /// The question that picks from a collection, with what is there to pick.
@@ -339,6 +362,9 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                     actions.push(row);
                 }
                 if let Some(row) = pick_row(view, &decision, &pause) {
+                    actions.push(row);
+                }
+                if let Some(row) = launch_row(view, &decision, &pause) {
                     actions.push(row);
                 }
                 let listed = pause["pick"].is_null();
@@ -1430,6 +1456,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "seat"
                 | "unseal"
                 | "observe"
+                | "launch"
                 | "trick"
                 | "gather"
                 | "select"

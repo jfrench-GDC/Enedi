@@ -2730,6 +2730,10 @@ fn pressed_answer(campaign: &Value, command: &Value) -> Option<Value> {
             answer["choice"] = crate::selection::answer(pause, command)?;
             return Some(answer);
         }
+        if index == "launch" {
+            answer["choice"] = crate::skill_tests::answer(pause, command)?;
+            return Some(answer);
+        }
         if index == "write" {
             answer["choice"] = json!({"text": command["text"], "actor": command["actor"]});
             return Some(answer);

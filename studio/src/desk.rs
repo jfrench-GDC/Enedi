@@ -3670,6 +3670,14 @@ fn authored_resources(k: &Kit, authored: &Value) -> El {
         let key = format!("authored-pot-{}", string(&pot, "id"));
         column = column.child(shell::prose(k, &line).key(key));
     }
+    let asked = array(authored, "actions");
+    for board in array(authored, "boards") {
+        // The open question draws the board already.
+        if asked.iter().any(|row| row["launch"]["id"] == board["id"]) {
+            continue;
+        }
+        column = column.child(crate::pushing::standing(k, &board));
+    }
     let tracks = array(authored, "tracks");
     if !tracks.is_empty() {
         column = column.child(shell::kicker(k, "Tracks & clocks"));
@@ -4192,6 +4200,23 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
             long.push(card.child(button));
             continue;
         }
+        if action["launch"].is_object() {
+            let why = crate::pushing::unfinished(s, action);
+            let request = with_picked(
+                authored_request(&id, None),
+                crate::pushing::answer(s, action),
+            );
+            let off = disabled || why.is_some();
+            let button = authored_sender(k, "Push".into(), &id, None, request, off, preview);
+            card = card
+                .child(shell::kicker(k, &label))
+                .child(crate::pushing::panel(s, k, action));
+            if let Some(why) = why {
+                card = card.child(shell::prose(k, &why));
+            }
+            long.push(card.child(button));
+            continue;
+        }
         if action["pick"].is_object() {
             let why = crate::picking::unfinished(s, action);
             let button = authored_button(
@@ -4313,6 +4338,11 @@ fn authored_rolls(s: &Studio, k: &Kit, authored: &Value) -> Option<El> {
     Some(tray)
 }
 
+fn with_picked(mut request: Value, picked: Value) -> Value {
+    request["picked"] = picked;
+    request
+}
+
 fn authored_button(
     k: &Kit,
     label: String,
@@ -4321,11 +4351,24 @@ fn authored_button(
     disabled: bool,
     preview: bool,
 ) -> El {
+    let body = authored_request(action, target);
+    authored_sender(k, label, action, target, body, disabled, preview)
+}
+
+/// A button that sends this request, with whatever the player picked or wrote since.
+fn authored_sender(
+    k: &Kit,
+    label: String,
+    action: &str,
+    target: Option<&str>,
+    body: Value,
+    disabled: bool,
+    preview: bool,
+) -> El {
     let mut button = Button::new(label)
         .variant(ButtonVariant::Outline)
         .disabled(disabled);
     if !preview {
-        let body = authored_request(action, target);
         button = button.on_press(move |s: &mut Studio| {
             if s.desk_face == DeskFace::Player
                 && !crate::table::busy()

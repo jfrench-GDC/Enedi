@@ -103,6 +103,7 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("unseal", "Open sealed answers"),
     ("each_answer", "Go through the answers"),
     ("observe", "Write down what happened at the table"),
+    ("launch", "Push a piece along a board"),
     ("commit", "Commit changes"),
     ("cancel", "Cancel the action"),
     ("emit", "Teach a fact or announce an event"),
@@ -341,6 +342,7 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("defence", "Defence added on a success", Whole(1, 9999, 1)),
         ],
         "observe" => talk::entries(),
+        "launch" => push::entries(),
         op @ ("pay" | "pot") => pay::entries(op),
         op @ ("respond" | "affect") => answers::entries(op),
         op => compose::entries(op),
@@ -363,6 +365,7 @@ fn matters(step: &Value, key: &str) -> bool {
         }
         ("gather" | "select" | "contest", _) => compose::matters(step, key),
         ("observe", _) => talk::matters(step, key),
+        ("launch", _) => push::matters(step, key),
         ("pay" | "pot", _) => pay::matters(step, key),
         ("respond" | "affect", _) => answers::matters(step, key),
         ("place", "as") => step["new"] == true,
@@ -558,6 +561,7 @@ pub(super) fn fresh(
         }
         "react" => json!({"op":"react", "blow":"", "attribute":mark, "cost":1, "defence":1}),
         "observe" => talk::fresh(name),
+        "launch" => push::fresh(name, &first("surfaces")),
         op @ ("pay" | "pot") => {
             return pay::fresh(op, name, &first("resources"), &first("pots"));
         }
@@ -1235,6 +1239,7 @@ impl Editor<'_> {
                 self.composing(site, step, key, label, known)
             }
             ("choice", "tell") => self.who_hears(site, step, label, known),
+            ("launch", _) => self.which_board(site, step, label),
             ("observe", _) => self.writing_down(site, step, key, label, known),
             ("pay" | "pot", _) => self.paying(site, step, key, label, known),
             ("respond" | "affect", _) => self.answering(site, step, key, label, known),
@@ -2226,6 +2231,7 @@ mod tests {
                 | "unseal"
                 | "each_answer"
                 | "observe"
+                | "launch"
                 | "reroll"
                 | "target"
                 | "token_draw"

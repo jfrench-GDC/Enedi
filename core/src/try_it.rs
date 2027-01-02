@@ -249,7 +249,7 @@ fn scene(document: &Value, procedure: &str, actor: &str, target: &str) -> Value 
         "instruments": rows("instruments"),
         "profile": profile,
         "derived": rows("derived"), "modifiers": rows("modifiers"),
-        "pots": rows("pots"),
+        "pots": rows("pots"), "surfaces": rows("surfaces"),
         "conditions": [],
         "values": {},
     })

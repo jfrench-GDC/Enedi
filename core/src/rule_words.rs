@@ -29,6 +29,7 @@ const NAMED: &[&str] = &[
     "instruments",
     "derived",
     "pots",
+    "surfaces",
     "tricks",
 ];
 
@@ -685,6 +686,31 @@ impl Words<'_> {
                     "every"
                 };
                 format!("opens {whose} {next}sealed answer to {}", text("asked"))
+            }
+            "launch" => {
+                said.extend(["do", "surface", "prompt", "wobble", "whose", "none"]);
+                let board = text("surface");
+                match step["do"].as_str().unwrap_or("push") {
+                    "clear" => format!("clears {board}"),
+                    "count" => {
+                        let whose = match step["whose"].as_str().unwrap_or("own") {
+                            "others" => "the others\u{2019} pieces",
+                            "all" => "every piece",
+                            _ => "the player\u{2019}s own pieces",
+                        };
+                        format!("counts what {whose} score on {board}")
+                    }
+                    _ => {
+                        let mut line = format!("has the player push a piece along {board}");
+                        if let Some(most) = step["wobble"].as_i64().filter(|most| *most > 0) {
+                            line.push_str(&format!(", which can go up to {most}% astray"));
+                        }
+                        if step["none"] == "skip" {
+                            line.push_str(", or goes on when there is no room");
+                        }
+                        line
+                    }
+                }
             }
             "observe" => {
                 said.extend([

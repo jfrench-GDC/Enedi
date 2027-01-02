@@ -22,6 +22,8 @@ mod compose;
 pub(crate) mod joint;
 #[path = "procedure_pay.rs"]
 mod pay;
+#[path = "procedure_push.rs"]
+pub(crate) mod push;
 #[path = "procedure_talk.rs"]
 pub(crate) mod talk;
 #[path = "procedure_turns.rs"]
@@ -202,6 +204,9 @@ fn bind(step: &Value, known: &mut Bindings) {
     }
     if step["op"] == "respond" {
         return answers::bind(step, known);
+    }
+    if step["op"] == "launch" {
+        return push::bind(step, known);
     }
     if step["op"] == "observe" {
         return talk::bind(step, known);

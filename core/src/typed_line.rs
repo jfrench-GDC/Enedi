@@ -79,7 +79,7 @@ pub fn choices<'a>(table: impl Into<Seen<'a>>, seat: &str, line: &str) -> Vec<Ch
         // While a question is open, only its answers can be given.
         let turn = matches!(id, "end-turn" | "pass-turn");
         // What is picked from a collection is picked on the page.
-        if row["pick"].is_object() {
+        if row["pick"].is_object() || row["launch"].is_object() {
             continue;
         }
         let answers = text(row, "blocked").is_empty() && !turn;

@@ -404,7 +404,7 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     if view["pending"]["pause"]["pick"].is_object() && kept["pause"]["pick"].is_object() {
         view["pending"]["pause"] = kept["pause"].clone();
     }
-    for part in ["derived", "modifiers", "pots"] {
+    for part in ["derived", "modifiers", "pots", "surfaces"] {
         if !document[part].is_null() {
             view[part] = document[part].clone();
         }
@@ -424,6 +424,9 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     }
     if kept["observed"].is_object() {
         view["observed"] = kept["observed"].clone();
+    }
+    if kept["boards"].is_object() {
+        view["boards"] = kept["boards"].clone();
     }
     if kept["signals"].is_array() {
         view["signals"] = kept["signals"].clone();

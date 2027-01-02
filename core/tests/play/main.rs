@@ -59,6 +59,7 @@ mod people_judge;
 mod picked_things;
 mod program;
 mod projects;
+mod pushed_pieces;
 mod quiet_words;
 mod quorum_drift;
 mod quorum_retrieve;

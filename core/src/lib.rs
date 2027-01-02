@@ -102,6 +102,7 @@ pub mod selection;
 pub mod session_host;
 pub mod setup;
 pub mod sheet;
+pub mod skill_tests;
 pub mod source;
 mod staged;
 #[cfg(not(target_arch = "wasm32"))]

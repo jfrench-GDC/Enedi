@@ -15,6 +15,7 @@ mod payments;
 mod questions;
 mod responses;
 mod selection;
+mod skill_tests;
 mod table_talk;
 mod timers;
 mod watch;
@@ -242,6 +243,8 @@ struct Runner {
     /// What somebody at the table wrote down, by the name of the result and by
     /// whose action it was.
     observed: Obj,
+    /// The pieces that lie on each board of the book.
+    boards: Obj,
     /// The messages that seats sent each other.
     signals: Vec<Value>,
     /// What time the host says it is, in milliseconds.
@@ -1809,6 +1812,7 @@ impl Runner {
         runner.seating = data["seating"].clone();
         runner.sealed = data["sealed"].as_object().cloned().unwrap_or_default();
         runner.observed = data["observed"].as_object().cloned().unwrap_or_default();
+        runner.boards = data["boards"].as_object().cloned().unwrap_or_default();
         runner.signals = data["signals"].as_array().cloned().unwrap_or_default();
         runner.now = data["now"].as_i64().unwrap_or(0);
         runner.effects = data
@@ -2001,6 +2005,7 @@ impl Runner {
             seating: Value::Null,
             sealed: Obj::new(),
             observed: Obj::new(),
+            boards: Obj::new(),
             signals: vec![],
             now: 0,
             profile,
@@ -2619,6 +2624,7 @@ impl Runner {
             "unseal" => self.op_unseal(step),
             "each_answer" => self.op_each_answer(step),
             "observe" => self.op_observe(step),
+            "launch" => self.op_launch(step),
             "choice" => self.op_choice(step),
             "wait" => self.op_wait(step),
             "call" => self.op_call(step),
@@ -6884,6 +6890,9 @@ impl Runner {
         }
         if !self.observed.is_empty() {
             session["observed"] = json!(self.observed);
+        }
+        if !self.boards.is_empty() {
+            session["boards"] = json!(self.boards);
         }
         if !self.signals.is_empty() {
             session["signals"] = json!(self.signals);

@@ -268,6 +268,7 @@ pub fn lines(applied: &Value, heard: usize, name: impl Fn(&str) -> String) -> Ve
     rows.skip(heard)
         .filter_map(|event| match event["id"].as_str()? {
             "observed" => told(event, &name),
+            "launched" => crate::skill_tests::told(event, &name),
             "signalled" => {
                 let to = event["payload"]["to"].as_array()?.iter();
                 let to: Vec<String> = to.filter_map(Value::as_str).map(&name).collect();

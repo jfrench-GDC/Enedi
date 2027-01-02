@@ -2949,6 +2949,31 @@ fn offer_row(s: &Studio, k: &Kit, seat: &str, offer: &Value) -> El {
                 move |s| press_offer(s, &seat, &said, &action, None),
             ));
     }
+    if offer["launch"].is_object() {
+        let (seat, action, said) = (seat.to_string(), id.clone(), label.clone());
+        let why = crate::pushing::unfinished(s, offer);
+        let push = crate::pushing::answer(s, offer).to_string();
+        let body = col()
+            .w_full()
+            .gap(6.0)
+            .child(paper::lead(k, &label))
+            .child(crate::pushing::panel(s, k, offer));
+        if let Some(why) = why {
+            return body.child(paper::support(k, &why));
+        }
+        return body.child(press(
+            k,
+            "Push",
+            format!("play-offer-{id}"),
+            false,
+            move |s| {
+                let written = format!("@engine.play.words.{action}");
+                s.drafts.insert(written, rune::TextEdit::new(push.clone()));
+                press_offer(s, &seat, &said, &action, None);
+                s.drafts.remove(&crate::picking::draft_key(&action));
+            },
+        ));
+    }
     if offer["pick"].is_object() {
         let (seat, action, said) = (seat.to_string(), id.clone(), label.clone());
         let why = crate::picking::unfinished(s, offer);
@@ -3024,6 +3049,13 @@ fn screen(k: &Kit, panel: &Value) -> El {
         lines.push(climate.map_or_else(|| place.into(), |climate| format!("{place}. {climate}.")));
     }
     let count = |row: &Value| format!("{} {}", row["label"].as_str().unwrap_or(""), row["current"]);
+    for board in rows_of(&panel["boards"]) {
+        let label = board["label"].as_str().unwrap_or("Board");
+        lines.push(format!(
+            "{label}. {}",
+            crate::pushing::lines(board).join(", ")
+        ));
+    }
     for key in ["resources", "tracks"] {
         let row: Vec<String> = rows_of(&panel[key]).map(count).collect();
         if !row.is_empty() {

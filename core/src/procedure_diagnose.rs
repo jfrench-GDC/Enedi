@@ -48,6 +48,7 @@ pub const OPS: &[&str] = &[
     "unseal",
     "each_answer",
     "observe",
+    "launch",
     "wait",
     "call",
     "repeat",
@@ -142,6 +143,7 @@ const DOC_KEYS: &[&str] = &[
     "derived",
     "modifiers",
     "pots",
+    "surfaces",
     "tricks",
 ];
 const PROC_KEYS: &[&str] = &[
@@ -1583,6 +1585,16 @@ fn walk_steps(
                     tracks,
                 );
             }
+            "launch" => {
+                let board = format!("surface.{}", step["surface"].as_str().unwrap_or(""));
+                for (field, text) in crate::skill_tests::faults(step, env.contains_key(&board)) {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+                    env.insert(name.to_string(), "number".into());
+                    assigned.insert(name.to_string());
+                }
+            }
             "observe" => {
                 let known: Vec<&Value> = (procedures.values())
                     .flat_map(|row| crate::table_talk::writers(row))
@@ -2189,6 +2201,7 @@ fn always_there(document: &Value) -> BTreeMap<String, String> {
     });
     add("conditions", "condition", &|_| "boolean");
     add("pots", "pot", &|_| "pot");
+    add("surfaces", "surface", &|_| "surface");
     for name in ["derived", "aim.derived"] {
         add("derived", name, &|row| {
             if row["type"] == "boolean" {
@@ -2204,6 +2217,9 @@ fn always_there(document: &Value) -> BTreeMap<String, String> {
 /// What is wrong with the values a book works out, and with what changes them.
 fn derived_rules(document: &Value, diags: &mut Vec<Diagnostic>) {
     for (at, text) in crate::modifiers::faults(document) {
+        diags.push(diag(&at, &text));
+    }
+    for (at, text) in crate::skill_tests::surface_faults(document) {
         diags.push(diag(&at, &text));
     }
     let mut seen = BTreeSet::new();
@@ -2684,6 +2700,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         ],
         "unseal" => &["asked", "whose", "next"],
         "observe" => &crate::table_talk::KEYS,
+        "launch" => &crate::skill_tests::KEYS,
         "each_answer" => &["asked", "order", "low_first", "rounds", "steps"],
         "wait" => &["kind", "procedure", "optional", "prompt"],
         "call" => &["procedure", "inputs", "max_depth"],
