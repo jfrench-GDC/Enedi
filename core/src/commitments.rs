@@ -190,12 +190,14 @@ pub fn take(pause: &Value, seat: &str, choice: &Value) -> Result<Value, String> 
     Ok(next)
 }
 
-/// Settle a seat whose time has run out: with what it has picked, if that is
-/// enough, or with the answer that stands for it. `false` when it has neither.
+/// Settle a seat whose time has run out: with what it has picked, and where that is
+/// too little, with the answer that stands for it beside it. `false` when that still
+/// is fewer than the question asks for, and then the seat has given no answer.
 pub fn time_up(pause: &mut Value, seat: &str, stands: &Value) -> bool {
     let sealed = &pause["sealed"];
-    let enough = rows(&sealed["picked"][seat]).count() >= least(sealed, seat);
-    if !enough {
+    let least = least(sealed, seat);
+    let mut mine: Vec<Value> = rows(&sealed["picked"][seat]).cloned().collect();
+    while mine.len() < least {
         let given = match stands {
             Value::Null => return false,
             Value::Number(_) => json!({"option": stands}),
@@ -205,8 +207,12 @@ pub fn time_up(pause: &mut Value, seat: &str, stands: &Value) -> bool {
         let Ok(pick) = picked(&sealed["open"][seat], &given) else {
             return false;
         };
-        pause["sealed"]["picked"][seat] = json!([pick]);
+        if sealed["repeat"] != true && mine.iter().any(|row| row["id"] == pick["id"]) {
+            return false;
+        }
+        mine.push(pick);
     }
+    pause["sealed"]["picked"][seat] = json!(mine);
     pause["answers"][seat] = json!(true);
     true
 }
@@ -780,6 +786,30 @@ mod tests {
         let both = take(&one, "bo", &pick("s")).unwrap();
         let rows = complete(&both).unwrap();
         assert_eq!(ledger(&rows, false), json!({"ada": "n", "bo": "s"}));
+    }
+
+    #[test]
+    fn running_out_of_time_never_locks_in_too_few_answers() {
+        let open = asked(json!({"picks": 2, "least": 2}));
+        let one = take(&open, "ada", &pick("n")).unwrap();
+        let end = |stands: &Value| {
+            let mut late = one.clone();
+            let given = time_up(&mut late, "ada", stands);
+            (
+                given,
+                late["sealed"]["picked"]["ada"].as_array().map(Vec::len),
+            )
+        };
+        assert_eq!(end(&json!("s")), (true, Some(2)), "what it had stays");
+        assert_eq!(end(&json!("n")), (false, Some(1)), "the same one twice");
+        assert_eq!(end(&Value::Null), (false, Some(1)));
+        let again = asked(json!({"picks": 2, "least": 2, "repeat": true}));
+        let mut late = again.clone();
+        assert!(time_up(&mut late, "bo", &json!("n")));
+        assert_eq!(
+            late["sealed"]["picked"]["bo"].as_array().map(Vec::len),
+            Some(2)
+        );
     }
 
     #[test]
