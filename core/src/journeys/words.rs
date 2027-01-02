@@ -116,6 +116,35 @@ pub fn describe(doc: &Value, need: &Need) -> String {
                 false => format!("Only with {what}"),
             }
         }
+        Need::Career {
+            career,
+            terms,
+            past,
+            not,
+        } => {
+            let what = match career.as_str() {
+                "" => "a career".to_string(),
+                id => label(doc, "careers", id),
+            };
+            let served = match terms {
+                0 => String::new(),
+                1 => ", 1 term".to_string(),
+                terms => format!(", {terms} terms"),
+            };
+            match (not, past) {
+                (true, true) => format!("Not for anyone who was ever in {what}{served}"),
+                (true, false) => format!("Not while in {what}{served}"),
+                (false, true) => format!("Only for those who have been in {what}{served}"),
+                (false, false) => format!("Only while in {what}{served}"),
+            }
+        }
+        Need::Advance { advance, not } => {
+            let what = label(doc, "advances", advance);
+            match not {
+                true => format!("Not once you have {what}"),
+                false => format!("Needs {what}"),
+            }
+        }
         Need::Bond { .. } => crate::bonds::describe(doc, need),
         Need::Said { said, not } => {
             let name = crate::telling::label(doc, said);
@@ -220,6 +249,8 @@ pub(crate) fn effect(doc: &Value, effect: &Value) -> Option<String> {
                 false => format!("{by:+} {name}{with}{}", on(&who)),
             }
         }
+        Effect::Mark { study, .. } => format!("marks {}", label(doc, "studies", &study)),
+        Effect::Dismiss { who } => format!("ends the career{}", on(&who)),
         Effect::Die { who } => format!("ends a life{}", on(&who)),
         Effect::Go { place } => format!("goes to {}", label(doc, "places", &place)),
         Effect::Climate { climate, place } => {

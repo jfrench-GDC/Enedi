@@ -57,6 +57,9 @@ enum From {
     Factions,
     /// A person in the story or a faction.
     Abouts,
+    Careers,
+    Advances,
+    Studies,
     Tokens,
     Actions,
     Piles,
@@ -148,6 +151,8 @@ const EFFECTS: &[Kind] = &[
     lives::INJURE,
     lives::DIE,
     bonds::CHANGE,
+    careers::MARK,
+    careers::DISMISS,
     Kind {
         tag: "change",
         title: "Change a number",
@@ -358,6 +363,8 @@ const NEEDS: &[Kind] = &[
     scenes::SAID,
     lives::INJURED,
     bonds::HELD,
+    careers::SERVED,
+    careers::TAKEN,
     Kind {
         tag: "resource",
         title: "A number",
@@ -609,6 +616,10 @@ macro_rules! deed {
     };
 }
 
+// It makes its own rows with the list above, so it comes after it.
+#[path = "procedure_careers.rs"]
+mod careers;
+
 const WAY: &[Field] = deed!(
     CHECK,
     One("to", "Leads to", From::Places, false),
@@ -732,6 +743,9 @@ const SETS: &[Set] = &[
     bonds::BONDS,
     bonds::CLAIMS,
     bonds::DUES,
+    careers::CAREERS,
+    careers::ADVANCES,
+    careers::STUDIES,
     Set {
         at: "rewards",
         topic: "growth",
@@ -1121,6 +1135,7 @@ const TOPICS: &[(&str, &str)] = &[
     ("fight", "Fight"),
     ("lives", "Injuries"),
     ("bonds", "Bonds"),
+    ("careers", "Careers"),
     ("cards", "Card play"),
     ("tricks", "Tricks"),
     ("try", "Try it"),
@@ -1426,6 +1441,9 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
         From::Lives => Vec::new(),
         From::Handed => lives::handed(doc),
         From::Bonds => named(&play["bonds"]),
+        From::Careers => named(&play["careers"]),
+        From::Advances => named(&play["advances"]),
+        From::Studies => named(&play["studies"]),
         From::Factions => named(&play["factions"]),
         From::Abouts => bonds::abouts(play),
         From::Rewards => named(&play["rewards"]),
@@ -1510,6 +1528,9 @@ fn home(from: From) -> &'static str {
         From::Injuries => "No injuries yet. Name one under Injuries.",
         From::Lives => "Nobody can die yet. Switch it on under Injuries.",
         From::Handed => "Characters have nothing of their own yet.",
+        From::Careers => "No careers yet. Name one under Careers.",
+        From::Advances => "No advances yet. Name one under Careers.",
+        From::Studies => "Nothing to get better at yet. Name it under Careers.",
         From::Bonds => "No bonds yet. Name one under Bonds.",
         From::Factions => "No factions yet. Name one under Bonds.",
         From::Abouts => {
@@ -2546,7 +2567,7 @@ fn travel(s: &Studio, k: &Kit, doc: &Value) -> El {
 
 /// The kinds of rule an adventure can add to its rulebook's.
 const OWN_TOPICS: &[&str] = &[
-    "talk", "scenes", "kit", "fight", "lives", "bonds", "world", "growth",
+    "talk", "scenes", "kit", "fight", "lives", "bonds", "careers", "world", "growth",
 ];
 
 fn own_topic(s: &Studio) -> String {

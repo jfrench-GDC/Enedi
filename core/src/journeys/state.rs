@@ -56,6 +56,19 @@ pub(crate) struct Scope {
     /// Only for somebody who is dead. Everyone else has to be able to act.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dead: bool,
+    /// A career this character could take up, serve in or leave.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joins: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub serves: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leaves: Option<String>,
+    /// An advance this character is offered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advances: Option<String>,
+    /// What this character has to have marked enough attempts for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub studies: Option<String>,
     /// Something a bond lets this character ask of somebody.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claims: Option<String>,
@@ -436,6 +449,18 @@ pub(crate) fn in_scope(book: &Journeys, table: &dyn Table, actor: &str, scope: &
     if scope.dead && crate::body::life(state, actor) != crate::body::Life::Dead {
         return false;
     }
+    let asks = |id: &Option<String>, test: &dyn Fn(&str) -> bool| id.as_deref().is_none_or(test);
+    if !asks(&scope.joins, &|id| {
+        crate::careers::opens(book, state, actor, id)
+    }) || !asks(&scope.serves, &|id| {
+        crate::careers::goes_on(book, state, actor, id)
+    }) || !asks(&scope.leaves, &|id| {
+        crate::careers::path(state, actor).now == id
+    }) || !asks(&scope.advances, &|id| {
+        crate::careers::offers(book, state, actor, id)
+    }) {
+        return false;
+    }
     if let Some(claim) = &scope.claims {
         if crate::bonds::claimed(book, state, actor, claim).is_empty() {
             return false;
@@ -539,6 +564,16 @@ pub(crate) fn met(
             let held = crate::bonds::amount(book, state, bond, actor, target, about, *who);
             (held >= *at_least, *not)
         }
+        Need::Career {
+            career,
+            terms,
+            past,
+            not,
+        } => {
+            let served = crate::careers::served(state, actor, career, *past);
+            (served.is_some_and(|served| served >= *terms), *not)
+        }
+        Need::Advance { advance, not } => (crate::careers::has(state, actor, advance), *not),
         Need::Said { said, not } => (crate::telling::stands(state, said), *not),
         Need::Reward { reward, not } => (times(state, actor, reward) > 0, *not),
         Need::Token {
@@ -612,6 +647,14 @@ pub(crate) fn refusal(
         }
     } else if !book.heirs.is_empty() && crate::body::heirs(book, table, actor).is_empty() {
         return Some("Nobody can follow".into());
+    }
+    let short = match (&guard.scope.leaves, &guard.scope.studies) {
+        (Some(id), _) => crate::careers::kept_in(book, table.state(), actor, id),
+        (_, Some(id)) => crate::careers::unready(book, table.state(), actor, id),
+        _ => None,
+    };
+    if short.is_some() {
+        return short;
     }
     if let Some(need) = guard
         .needs

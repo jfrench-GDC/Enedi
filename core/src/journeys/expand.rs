@@ -885,6 +885,70 @@ fn lives(book: &Journeys, out: &mut Vec<Value>) {
     }));
 }
 
+/// Taking up a career, serving in it and leaving it, what it sells, and what
+/// trying enough has taught.
+fn careers(book: &Journeys, out: &mut Vec<Value>) {
+    use crate::careers::part;
+    let mut made = |kind: &'static str, id: &str, deed: &Deed, scope, hit, after: Option<Value>| {
+        let mut deed = deed.clone();
+        deed.id = id.into();
+        let mut steps = body(book, &deed, false, hit, &mut Names::default());
+        steps.extend(after);
+        out.push(row(Made {
+            kind,
+            deed: &deed,
+            guard: scoped(scope),
+            aim: Aim::Nobody,
+            steps,
+        }));
+    };
+    for career in &book.careers {
+        let id = &career.id;
+        let named = |id: &str| Some(id.to_string());
+        let usual = plain(id, format!("Become {}", career.label));
+        let scope = Scope {
+            joins: named(id),
+            ..Scope::default()
+        };
+        let deed = career.joins.as_ref().unwrap_or(&usual);
+        made("join", id, deed, scope, vec![part("join", id)], None);
+        if let Some(deed) = &career.serves {
+            let scope = Scope {
+                serves: named(id),
+                ..Scope::default()
+            };
+            let mut term = part("term", id);
+            term["checked"] = json!(deed.check.is_some());
+            made("serve", id, deed, scope, Vec::new(), Some(term));
+        }
+        let usual = plain(id, format!("Leave {}", career.label));
+        let scope = Scope {
+            leaves: named(id),
+            ..Scope::default()
+        };
+        let deed = career.leaves.as_ref().unwrap_or(&usual);
+        made("leave", id, deed, scope, vec![part("leave", id)], None);
+    }
+    for advance in &book.advances {
+        let id = &advance.deed.id;
+        let scope = Scope {
+            advances: Some(id.clone()),
+            ..Scope::default()
+        };
+        let hit = vec![part("take", id)];
+        made("advance", id, &advance.deed, scope, hit, None);
+    }
+    for study in &book.studies {
+        let id = &study.deed.id;
+        let scope = Scope {
+            studies: Some(id.clone()),
+            ..Scope::default()
+        };
+        let hit = vec![part("learn", id)];
+        made("study", id, &study.deed, scope, hit, None);
+    }
+}
+
 /// Making a bond, using one, and the rolls that call one in.
 fn bonds(book: &Journeys, out: &mut Vec<Value>) {
     use crate::bonds::part;
@@ -1098,6 +1162,7 @@ pub fn expand(doc: &Value) -> Result<Value, String> {
     }
     lives(&book, &mut rows);
     bonds(&book, &mut rows);
+    careers(&book, &mut rows);
     kit(&book, &mut rows);
     fight(&book, &mut rows);
     cards(&book, &mut rows);

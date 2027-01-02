@@ -1188,6 +1188,17 @@ impl Words<'_> {
                 }
                 .into()
             }
+            "career" => {
+                said.extend(["part", "id", "checked"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "join" => "takes up the career",
+                    "term" => "counts the term",
+                    "leave" => "leaves the career",
+                    "take" => "keeps the advance",
+                    _ => "uses up the marks",
+                }
+                .into()
+            }
             "bond" => {
                 said.extend(["part", "id", "prompt", "roll"]);
                 match step["part"].as_str().unwrap_or("") {

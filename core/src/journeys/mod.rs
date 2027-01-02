@@ -17,6 +17,7 @@ mod words;
 pub(crate) use bring::carries;
 pub use bring::{bring, misshapen};
 pub use check::diagnose;
+pub(crate) use check::each_effect;
 pub use expand::{expand, granted_procedures};
 pub use gather::gather;
 pub(crate) use state::card;
@@ -97,6 +98,18 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "is_false")]
         ends: bool,
         /// Who holds it.
+        #[serde(default)]
+        who: Who,
+    },
+    /// Counts what was just tried towards getting better at something. The
+    /// difficulty is the check's own unless `at` says it.
+    Mark {
+        study: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<i64>,
+    },
+    /// A career is over, without what leaving it gives.
+    Dismiss {
         #[serde(default)]
         who: Who,
     },
@@ -281,6 +294,23 @@ pub enum Need {
         about: String,
         #[serde(default)]
         who: Who,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    /// Somebody is in a career, or any, and has served so many good terms.
+    Career {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        career: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        terms: i64,
+        /// One they have left counts too.
+        #[serde(default, skip_serializing_if = "is_false")]
+        past: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    Advance {
+        advance: String,
         #[serde(default, skip_serializing_if = "is_false")]
         not: bool,
     },
@@ -958,6 +988,13 @@ pub struct Journeys {
     pub dues: Vec<crate::bonds::Due>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub factions: Vec<crate::bonds::Faction>,
+    /// Life paths, what is bought in them, and what is learned by trying.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub careers: Vec<crate::careers::Career>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub advances: Vec<crate::careers::Advance>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub studies: Vec<crate::careers::Study>,
     /// The adventure's aims by name, filled by [`bring`] for its own rules.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub aims: Vec<String>,

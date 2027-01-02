@@ -68,9 +68,11 @@ fn shared_effect(runner: &Runner, effect: &Effect) -> bool {
         | Effect::Injure { who, .. }
         | Effect::Bond { who, .. }
         | Effect::Die { who }
+        | Effect::Dismiss { who }
         | Effect::Gain { who, .. }
         | Effect::Lose { who, .. }
         | Effect::Token { who, .. } => *who == Who::Party,
+        Effect::Mark { .. } => false,
         Effect::Learn { .. }
         | Effect::Climate { .. }
         | Effect::Aim { .. }
@@ -348,6 +350,7 @@ impl Runner {
             "tell" => return self.op_tell(&book, step),
             "body" => return self.op_body(&book, step),
             "bond" => return self.op_bond(&book, step),
+            "career" => return self.op_career(&book, step),
             "count" => {
                 let slot = state::nested(&mut self.journey, "done", &actor);
                 if !slot.is_object() {
@@ -622,6 +625,15 @@ impl Runner {
                     let pair = (actor, self.facing());
                     let by = (!ends).then_some(*by);
                     self.bond_moves(book, bond, (pair.0, &pair.1), about, *who, by);
+                }
+                Effect::Mark { study, at } => {
+                    let facing = self.facing();
+                    self.mark_attempt(book, actor, study, *at, &facing);
+                }
+                Effect::Dismiss { who } => {
+                    for one in self.who(*who, actor) {
+                        self.dismiss(&one);
+                    }
                 }
                 Effect::Die { who } => {
                     for one in self.who(*who, actor) {

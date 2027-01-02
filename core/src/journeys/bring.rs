@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 const LISTS: &[&str] = &[
     "rewards", "topics", "doings", "attempts", "scenes", "climates", "statuses", "tokens",
     "alarms", "beats", "tables", "slots", "items", "spots", "injuries", "heirs", "bonds", "claims",
-    "dues", "factions",
+    "dues", "factions", "careers", "advances", "studies",
 ];
 const FIGHT: &[&str] = &["attacks", "defences", "foes"];
 

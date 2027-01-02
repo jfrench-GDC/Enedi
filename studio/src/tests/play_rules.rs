@@ -15,6 +15,7 @@ mod whose_turn;
 
 mod attempts;
 mod bonds;
+mod careers;
 mod lives;
 mod scenes_told;
 

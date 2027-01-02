@@ -55,6 +55,9 @@ impl Report<'_> {
                 "thing to hand on",
                 "Choose a number, a clock, a token or an item",
             ),
+            "careers" => ("career", "Name one under Careers"),
+            "advances" => ("advance", "Name one under Careers"),
+            "studies" => ("study", "Name one under Careers"),
             "bonds" => ("bond", "Name one under Bonds"),
             "abouts" => (
                 "person or faction",
@@ -157,6 +160,12 @@ impl Report<'_> {
                     self.known(path, "spots", spot);
                 }
             }
+            Need::Career { career, .. } => {
+                if !career.is_empty() {
+                    self.known(path, "careers", career);
+                }
+            }
+            Need::Advance { advance, .. } => self.known(path, "advances", advance),
             Need::Bond { bond, about, .. } => {
                 self.known(path, "bonds", bond);
                 if !about.is_empty() {
@@ -179,6 +188,7 @@ impl Report<'_> {
                 | Effect::Injure { who, .. }
                 | Effect::Bond { who, .. }
                 | Effect::Die { who }
+                | Effect::Dismiss { who }
                 | Effect::Gain { who, .. }
                 | Effect::Lose { who, .. }
                 | Effect::Token { who, .. } => *who,
@@ -239,6 +249,16 @@ impl Report<'_> {
                     }
                     if *by == 0 && !ends {
                         self.say(&path, "This changes nothing.", "Set an amount, or end it.");
+                    }
+                }
+                Effect::Mark { study, .. } => self.known(&path, "studies", study),
+                Effect::Dismiss { .. } => {
+                    if self.known["careers"].is_empty() {
+                        self.say(
+                            &path,
+                            "There is no career to end.",
+                            "Name one under Careers.",
+                        );
                     }
                 }
                 Effect::Die { .. } => {
@@ -545,6 +565,42 @@ impl Report<'_> {
         }
     }
 
+    fn careers(&mut self, book: &Journeys) {
+        for (at, what, mend) in crate::careers::faults(book) {
+            self.say(&at, what, mend);
+        }
+        for (index, row) in book.careers.iter().enumerate() {
+            let at = format!("careers.{index}");
+            for (part, deed) in [
+                ("joins", &row.joins),
+                ("serves", &row.serves),
+                ("leaves", &row.leaves),
+            ] {
+                if let Some(deed) = deed {
+                    self.deed(&format!("{at}.{part}"), deed, false, false);
+                }
+            }
+            for id in &row.requires {
+                self.known(&format!("{at}.requires"), "advances", id);
+            }
+            for id in &row.exits {
+                self.known(&format!("{at}.exits"), "careers", id);
+            }
+        }
+        for (index, row) in book.advances.iter().enumerate() {
+            let at = format!("advances.{index}");
+            self.deed(&at, &row.deed, false, false);
+            for id in &row.careers {
+                self.known(&format!("{at}.careers"), "careers", id);
+            }
+        }
+        for (index, row) in book.studies.iter().enumerate() {
+            let at = format!("studies.{index}");
+            self.deed(&at, &row.deed, false, false);
+            self.known(&format!("{at}.ability"), "resources", &row.ability);
+        }
+    }
+
     fn bonds(&mut self, book: &Journeys) {
         for (at, what, mend) in crate::bonds::faults(book) {
             self.say(&at, what, mend);
@@ -665,7 +721,7 @@ impl Report<'_> {
 }
 
 /// Every effect in the section, with its path.
-pub(super) fn each_effect(book: &Journeys, see: &mut dyn FnMut(&str, &Effect)) {
+pub(crate) fn each_effect(book: &Journeys, see: &mut dyn FnMut(&str, &Effect)) {
     fn list(path: &str, rows: &[Effect], see: &mut dyn FnMut(&str, &Effect)) {
         for row in rows {
             see(path, row);
@@ -712,6 +768,18 @@ pub(super) fn each_effect(book: &Journeys, see: &mut dyn FnMut(&str, &Effect)) {
         .flatten()
     {
         deed("body", row, see);
+    }
+    for row in &book.careers {
+        let parts = [&row.joins, &row.serves, &row.leaves];
+        for part in parts.into_iter().flatten() {
+            deed("careers", part, see);
+        }
+    }
+    for row in &book.advances {
+        deed("advances", &row.deed, see);
+    }
+    for row in &book.studies {
+        deed("studies", &row.deed, see);
     }
     for row in &book.bonds {
         if let Some(made) = &row.made {
@@ -873,6 +941,11 @@ pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
     handed.extend(book.items.iter().map(|row| row.id.clone()));
     handed.extend(book.bonds.iter().map(|row| row.id.clone()));
     known.insert("handed", handed);
+    known.insert("careers", own(&mut book.careers.iter().map(|row| &row.id)));
+    let advances = book.advances.iter().map(|row| &row.deed.id);
+    known.insert("advances", own(&mut advances.into_iter()));
+    let studies = book.studies.iter().map(|row| &row.deed.id);
+    known.insert("studies", own(&mut studies.into_iter()));
     known.insert("bonds", own(&mut book.bonds.iter().map(|row| &row.id)));
     let abouts = book.factions.iter().map(|row| &row.id);
     known.insert(
@@ -983,6 +1056,7 @@ pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
     }
     report.body(&book);
     report.bonds(&book);
+    report.careers(&book);
     let untended = (book.alarms.iter().enumerate())
         .map(|(index, row)| (format!("alarms.{index}"), &row.gives))
         .chain(

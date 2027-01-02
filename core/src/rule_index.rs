@@ -149,7 +149,7 @@ const READABLE: &[&str] = &[
 const JOURNEY_LISTS: &[&str] = &[
     "rewards", "topics", "doings", "attempts", "scenes", "climates", "statuses", "tokens",
     "alarms", "beats", "tables", "slots", "items", "spots", "injuries", "heirs", "bonds", "claims",
-    "dues", "factions",
+    "dues", "factions", "careers", "advances", "studies",
 ];
 const FIGHT_LISTS: &[&str] = &["attacks", "defences", "foes"];
 const CARD_LISTS: &[&str] = &["draws", "plays", "markets", "commits", "passes", "triggers"];
@@ -1304,6 +1304,7 @@ impl Reader {
                     link("about", Changes, "factions");
                     link("bond", Changes, "bonds")
                 }
+                "mark" => link("study", Changes, "studies"),
                 "go" => link("place", Calls, "places"),
                 "climate" => {
                     link("climate", Changes, "climates");
@@ -1350,6 +1351,8 @@ impl Reader {
                 self.field(from, How::Needs, &["factions"], need, "about", path);
                 ("bond", "bonds")
             }
+            "career" => ("career", "careers"),
+            "advance" => ("advance", "advances"),
             "tag" => {
                 let tag = &need["tag"];
                 let tagged: Vec<String> = (self.index.rows.iter())
@@ -1465,6 +1468,27 @@ impl Reader {
                 self.field(from, Changes, &["injuries"], row, "leaves", path);
                 self.deed(from, &row["care"], &under(path, "care"));
             }
+            "careers" => {
+                for key in ["joins", "serves", "leaves"] {
+                    self.deed(from, &row[key], &under(path, key));
+                }
+                for (key, how, list) in [
+                    ("requires", Needs, "advances"),
+                    ("exits", Unlocks, "careers"),
+                ] {
+                    for (at, id) in rows(row, key) {
+                        let at = under(&under(path, key), at);
+                        self.to(from, how, &[list], id.as_str().unwrap_or(""), &at);
+                    }
+                }
+            }
+            "advances" => {
+                for (at, id) in rows(row, "careers") {
+                    let at = under(&under(path, "careers"), at);
+                    self.to(from, Needs, &["careers"], id.as_str().unwrap_or(""), &at);
+                }
+            }
+            "studies" => self.field(from, Reads, &["resources"], row, "ability", path),
             "bonds" => self.deed(from, &row["made"], &under(path, "made")),
             "claims" => {
                 self.field(from, Needs, &["bonds"], row, "bond", path);
@@ -1856,6 +1880,9 @@ impl Reader {
                     "bind" => "bonds",
                     "claim" => "claims",
                     "due" => "dues",
+                    "join" | "serve" | "leave" => "careers",
+                    "advance" => "advances",
+                    "study" => "studies",
                     "follow" | "help" | "revive" => return self.body_row(),
                     "reward" => "rewards",
                     "attack" => "attacks",

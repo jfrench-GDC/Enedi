@@ -103,6 +103,12 @@
         "kind": "rule",
         "title": "A light owed",
         "text": "Spend a move to share your light, and the other gains 1 effort and owes you a light. Call one in later and they choose: hold it up for you, which gives you a move and costs them 1 effort, or leave you in the dark, which costs them 1 resolve. Nobody owes you more than three."
+      },
+      {
+        "id": "play-bearer",
+        "kind": "rule",
+        "title": "The lantern bearer",
+        "text": "Become the lantern bearer, and spend a move to carry the lantern and gain 1 guard. A bearer can pay 1 effort once to trim the wick, for 1 resolve. Carry it at least once before you put it down. Anyone can spend a move to stare into the dark. Do it twice while your resolve is 4 or less and you can grow used to it, for 2 resolve."
       }
     ],
     "run": [
@@ -1011,6 +1017,23 @@
               "by": 1
             }
           ]
+        },
+        {
+          "id": "face-dark",
+          "label": "Stare into the dark",
+          "cost": [
+            {
+              "resource": "actions",
+              "amount": 1
+            }
+          ],
+          "gives": [
+            {
+              "do": "mark",
+              "study": "dark",
+              "at": 4
+            }
+          ]
         }
       ],
       "spots": [
@@ -1144,6 +1167,80 @@
                   "who": "target"
                 }
               ]
+            }
+          ]
+        }
+      ],
+      "careers": [
+        {
+          "id": "bearer",
+          "label": "Lantern bearer",
+          "serves": {
+            "label": "Carry the lantern",
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "gives": [
+              {
+                "do": "change",
+                "resource": "guard",
+                "by": 1
+              }
+            ]
+          },
+          "least": 1
+        }
+      ],
+      "advances": [
+        {
+          "id": "wick",
+          "label": "Trim the wick",
+          "cost": [
+            {
+              "resource": "effort",
+              "amount": 1
+            }
+          ],
+          "gives": [
+            {
+              "do": "change",
+              "resource": "resolve",
+              "by": 1
+            }
+          ],
+          "careers": [
+            "bearer"
+          ]
+        }
+      ],
+      "studies": [
+        {
+          "id": "dark",
+          "label": "Grow used to the dark",
+          "gives": [
+            {
+              "do": "change",
+              "resource": "resolve",
+              "by": 2
+            }
+          ],
+          "ability": "resolve",
+          "repeats": true,
+          "levels": [
+            {
+              "id": "steady",
+              "label": "while steady",
+              "over": -99,
+              "marks": 0
+            },
+            {
+              "id": "shaken",
+              "label": "while shaken",
+              "over": 0,
+              "marks": 2
             }
           ]
         }

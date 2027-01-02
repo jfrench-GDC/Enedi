@@ -226,7 +226,7 @@ impl Runner {
         }
         self.conditions
             .retain(|row| row.get("owner").and_then(Value::as_str) != Some(actor));
-        for key in ["wounds", "abilities", "done"] {
+        for key in ["wounds", "abilities", "done", "careers", "marks"] {
             *state::nested(&mut self.journey, key, actor) = Value::Null;
         }
         if let Some(held) = state::nested(&mut self.journey, "tokens", actor).as_object_mut() {

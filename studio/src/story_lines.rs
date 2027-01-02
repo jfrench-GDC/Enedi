@@ -53,6 +53,9 @@ pub fn lines(journey: &Value) -> Vec<(&'static str, Vec<String>)> {
         )
     });
     vec![
+        ("Careers", own("careers")),
+        ("Learned", own("advances")),
+        ("Getting better", own("marks")),
         ("Bonds", bonds.collect()),
         ("Called in by", dues.collect()),
         ("Injuries", own("injuries")),
