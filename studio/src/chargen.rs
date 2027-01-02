@@ -540,7 +540,7 @@ pub fn library_screen(s: &Studio, _k: &Kit, layer: &mut Vec<El>, book: &Book) ->
             .padding(18.0)
             .pr(22.0)
             .pl(shell::PAGE_INSET)
-            .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.10))
+            .border_sides([1.0, 0.0, 0.0, 0.0], shell::bone().alpha(0.10))
             .child(
                 col()
                     .w_full()
@@ -1002,7 +1002,7 @@ fn error_line(k: &Kit, message: &str) -> El {
             size: 12.0,
             ..k.ty.small
         })
-        .color(shell::color("#e7a29b"))
+        .color(shell::color("#F0A090"))
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -1018,7 +1018,7 @@ fn library_header(k: &Kit, book: &Book, schema: &Value, mode: &str) -> El {
         .pl(shell::PAGE_INSET)
         .pr(20.0)
         .pb(12.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#E8DCC8").alpha(0.12))
+        .border_sides([0.0, 0.0, 1.0, 0.0], shell::bone().alpha(0.12))
         .child(kicker(k, &format!("{mode} · {}", book.name.to_uppercase())))
         .child(display(k, &str_of(schema, "title"), 24.0))
         .child(faint(
@@ -1430,7 +1430,7 @@ pub fn screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
-        .fill(shell::color("#1B2838"))
+        .fill(shell::ink_deep())
         .child(header(s, k, choice, schema))
         .child(body)
         .child(actions(s, k, state));
@@ -1441,7 +1441,7 @@ pub fn screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
                     size: 12.0,
                     ..k.ty.small
                 })
-                .color(shell::color("#e7a29b"))
+                .color(shell::color("#F0A090"))
                 .wrap()
                 .w_full()
                 .min_w(0.0)
@@ -1479,7 +1479,7 @@ fn header(s: &Studio, k: &Kit, choice: &Value, schema: &Value) -> El {
         .pl(shell::PAGE_INSET)
         .pr(20.0)
         .pb(12.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#E8DCC8").alpha(0.12))
+        .border_sides([0.0, 0.0, 1.0, 0.0], shell::bone().alpha(0.12))
         .child(
             row()
                 .w_full()
@@ -1522,8 +1522,8 @@ fn actions(s: &Studio, k: &Kit, state: &Value) -> El {
         .padding(16.0)
         .pl(shell::PAGE_INSET)
         .pr(24.0)
-        .fill(shell::color("#12100e"))
-        .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.14));
+        .fill(shell::ink_deep())
+        .border_sides([1.0, 0.0, 0.0, 0.0], shell::bone().alpha(0.14));
     if !s.chargen.building {
         let (name, _, _, draft) = picked(s, state);
         let pick = s.chargen.pick.clone();
@@ -1713,7 +1713,7 @@ fn two_pane(list: El, preview: El) -> El {
                 .w(CAST_W)
                 .h_full()
                 .min_h(0.0)
-                .border_sides([0.0, 1.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.10))
+                .border_sides([0.0, 1.0, 0.0, 0.0], shell::bone().alpha(0.10))
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
@@ -1750,23 +1750,16 @@ fn card_face(k: &Kit, name: &str, concept: &str, glance: &str, on: bool) -> El {
         .radius(6.0)
         .fill(if on {
             if k.dark {
-                shell::color("#243447")
+                shell::ink_raise()
             } else {
-                shell::color("#FFF6E4")
+                shell::bone_2()
             }
         } else if k.dark {
-            shell::color("#E8DCC8").alpha(0.04)
+            shell::bone().alpha(0.04)
         } else {
             rune::Color::TRANSPARENT
         })
-        .border(
-            1.0,
-            if on {
-                shell::brass()
-            } else {
-                shell::color("#CBB498")
-            },
-        )
+        .border(1.0, if on { shell::brass() } else { shell::muted() })
         .child(display(k, name, 16.0));
     if !concept.is_empty() {
         body = body.child(lead(k, concept));
@@ -2069,14 +2062,14 @@ fn cell(k: &Kit, name: &str, value: &str) -> El {
         .center_y()
         .gap(8.0)
         .py(3.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#E8DCC8").alpha(0.06))
+        .border_sides([0.0, 0.0, 1.0, 0.0], shell::bone().alpha(0.06))
         .child(
             text(name.to_string())
                 .font(TextStyle {
                     size: 12.5,
                     ..k.ty.small
                 })
-                .color(shell::color("#C4B7A4"))
+                .color(shell::muted())
                 .grow(1.0)
                 .min_w(0.0)
                 .nowrap(),
@@ -2523,8 +2516,8 @@ fn builder_pages(
                 col()
                     .key("chargen-live")
                     .w_full()
-                    .fill(shell::color("#121A24"))
-                    .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#E8DCC8").alpha(0.10))
+                    .fill(shell::ink_deep())
+                    .border_sides([0.0, 0.0, 1.0, 0.0], shell::bone().alpha(0.10))
                     .child(live(k, schema, result, &sheet)),
             )
             .child(form.key("chargen-form"));
@@ -2552,8 +2545,8 @@ fn builder_pages(
                 .w(LIVE_W)
                 .h_full()
                 .min_h(0.0)
-                .fill(shell::color("#121A24"))
-                .border_sides([0.0, 0.0, 0.0, 1.0], shell::color("#E8DCC8").alpha(0.10))
+                .fill(shell::ink_deep())
+                .border_sides([0.0, 0.0, 0.0, 1.0], shell::bone().alpha(0.10))
                 .scroll(ScrollSpec {
                     stick_bottom: false,
                 })
@@ -2564,7 +2557,12 @@ fn builder_pages(
 /// What the rules say about the draft: budgets, what is still wrong, and the
 /// numbers they work out.
 fn live(k: &Kit, schema: &Value, result: Option<(&Value, bool)>, sheet: &Value) -> El {
-    let mut out = col().w_full().gap(14.0).padding(16.0);
+    // The column says what it is for, also while it has nothing to report yet.
+    let mut out = col()
+        .w_full()
+        .gap(14.0)
+        .padding(16.0)
+        .child(kicker(k, "READY TO PLAY?"));
     let Some((result, fresh)) = result else {
         return out.child(faint(k, "Checking the rules…"));
     };
@@ -2574,7 +2572,7 @@ fn live(k: &Kit, schema: &Value, result: Option<(&Value, bool)>, sheet: &Value) 
         for budget in budgets {
             let used = number(budget.get("used")).unwrap_or(0);
             let total = number(budget.get("total")).unwrap_or(0);
-            let tone = if used == total { "#9FC27E" } else { "#E7A29B" };
+            let tone = if used == total { "#7DDBA0" } else { "#F0A090" };
             list = list.child(
                 row()
                     .w_full()
@@ -2607,7 +2605,7 @@ fn live(k: &Kit, schema: &Value, result: Option<(&Value, bool)>, sheet: &Value) 
             weight: 700.0,
             ..k.ty.small
         })
-        .color(shell::color("#9FC27E"))
+        .color(shell::color("#7DDBA0"))
     } else {
         col()
             .w_full()
@@ -2999,7 +2997,7 @@ fn ratings_edit(
                     size: 12.5,
                     ..k.ty.small
                 })
-                .color(shell::color("#C4B7A4"))
+                .color(shell::muted())
                 .truncate(),
         );
         if let Some(ladder) = section.get("ladder").and_then(Value::as_object) {
@@ -3151,14 +3149,11 @@ fn dot_track(k: &Kit, path: &str, value: i64, min: i64, max: i64) -> El {
             el().size(14.0, 14.0)
                 .radius(7.0)
                 .fill(if filled {
-                    shell::color("#C6A15A")
+                    shell::brass()
                 } else {
-                    shell::color("#1f1c19")
+                    shell::ink_raise()
                 })
-                .border(
-                    1.0,
-                    shell::color("#C6A15A").alpha(if filled { 1.0 } else { 0.45 }),
-                )
+                .border(1.0, shell::brass().alpha(if filled { 1.0 } else { 0.45 }))
                 .on_press(move |s: &mut Studio| set(s, &write, Some(json!(target))))
                 .key(format!("chargen-dot-{path}-{dot}")),
         );
@@ -3215,11 +3210,7 @@ fn picks_edit(s: &Studio, k: &Kit, schema: &Value, section: &Value, sheet: &Valu
                             weight: if on { 700.0 } else { 500.0 },
                             ..k.ty.small
                         })
-                        .color(if on {
-                            shell::cream()
-                        } else {
-                            shell::color("#C4B7A4")
-                        })
+                        .color(if on { shell::cream() } else { shell::muted() })
                         .nowrap(),
                 )
                 .shrink()
@@ -3471,7 +3462,7 @@ fn label(k: &Kit, value: &str) -> El {
             size: 10.5,
             ..k.ty.small
         })
-        .color(shell::color("#8FA3B8"))
+        .color(shell::dark_kicker())
         .nowrap()
 }
 
@@ -3486,7 +3477,7 @@ fn lead(k: &Kit, value: &str) -> El {
             ..k.ty.small
         })
         .color(if k.dark {
-            shell::color("#C4B7A4")
+            shell::muted()
         } else {
             crate::paper::soft()
         })
@@ -3537,8 +3528,8 @@ fn chips(k: &Kit, values: &[String]) -> El {
                 .px(8.0)
                 .py(3.0)
                 .radius(9.0)
-                .fill(shell::color("#C6A15A").alpha(0.12))
-                .border(1.0, shell::color("#C6A15A").alpha(0.4))
+                .fill(shell::brass().alpha(0.12))
+                .border(1.0, shell::brass().alpha(0.4))
                 .child(
                     text(value.clone())
                         .font(TextStyle {
@@ -3568,7 +3559,7 @@ fn bullets(k: &Kit, values: &[String]) -> El {
                             size: 13.0,
                             ..k.ty.small
                         })
-                        .color(shell::color("#C6A15A")),
+                        .color(shell::brass()),
                 )
                 .child(lead(k, value).grow(1.0)),
         );
