@@ -1281,7 +1281,7 @@ fn scenario_act(
 fn check_character(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
     let snapshot = host.table();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
-    let checked = own_creation::check(campaign, &parse_body(http));
+    let checked = own_creation::check(campaign, &session.seat, &parse_body(http));
     match (checked, desk_state(host, session, http)) {
         (Ok(draft), Ok(mut state)) => {
             if state["character_choice"].is_object() {

@@ -9,7 +9,7 @@ use crate::{paper, pickers};
 use enedi_core::diagnostic::Diagnostic;
 use enedi_core::journeys::{
     self,
-    desk::{Desk, Person},
+    desk::{Desk, Person, Told},
 };
 use rune::TextEdit;
 
@@ -25,8 +25,16 @@ mod endings;
 mod linked;
 #[path = "procedure_rounds.rs"]
 mod rounds;
+#[path = "procedure_scenes.rs"]
+mod scenes;
 #[path = "procedure_teams.rs"]
 mod teams;
+
+#[path = "procedure_lives.rs"]
+mod lives;
+
+#[path = "procedure_bonds.rs"]
+mod bonds;
 
 const TOPIC: &str = "@engine.play.topic";
 const OPEN_ROW: &str = "@engine.play.open";
@@ -45,6 +53,24 @@ enum From {
     Places,
     Items,
     Rewards,
+    /// What a scene lets players add to the story.
+    Said,
+    Spots,
+    Injuries,
+    /// Whether characters can die here at all.
+    Lives,
+    /// What of a character's own can pass to somebody else.
+    Handed,
+    Bonds,
+    Factions,
+    /// A person in the story or a faction.
+    Abouts,
+    Careers,
+    Advances,
+    Studies,
+    Powers,
+    /// What can be picked while a power is put together.
+    Mixed,
     Tokens,
     Actions,
     Piles,
@@ -97,6 +123,10 @@ enum Field {
     Settled(&'static str, &'static str),
     /// A result of one type that the check beside this ends with, such as `critical`.
     Outcome(&'static str, &'static str, &'static str),
+    /// A number the check beside this asks for.
+    Input(&'static str, &'static str),
+    /// A part that is always there.
+    Within(&'static str, &'static [Field]),
     /// A part the author switches on.
     Part(&'static str, &'static str, fn() -> Value, &'static [Field]),
     List(
@@ -130,6 +160,13 @@ fn blank_dice() -> Value {
 }
 
 const EFFECTS: &[Kind] = &[
+    lives::INJURE,
+    lives::DIE,
+    bonds::CHANGE,
+    careers::MARK,
+    careers::DISMISS,
+    powers::TEACH,
+    powers::BREAK,
     Kind {
         tag: "change",
         title: "Change a number",
@@ -337,6 +374,12 @@ const ANSWERED: &[(&str, &str)] = &[
 ];
 
 const NEEDS: &[Kind] = &[
+    scenes::SAID,
+    lives::INJURED,
+    bonds::HELD,
+    careers::SERVED,
+    careers::TAKEN,
+    powers::STANDS,
     Kind {
         tag: "resource",
         title: "A number",
@@ -588,6 +631,12 @@ macro_rules! deed {
     };
 }
 
+// It makes its own rows with the list above, so it comes after it.
+#[path = "procedure_careers.rs"]
+mod careers;
+#[path = "procedure_powers.rs"]
+mod powers;
+
 const WAY: &[Field] = deed!(
     CHECK,
     One("to", "Leads to", From::Places, false),
@@ -603,6 +652,7 @@ const PLACE: &[Field] = &[
     Kinds("enter", "On arrival", true),
     Amounts("holds", "This place opens with", From::PlaceNumbers),
 ];
+const PLAIN: &[Field] = deed!(CHECK,);
 const USED: &[Field] = deed!(AIMED_CHECK,);
 fn blank_used() -> Value {
     json!({"label": "Use"})
@@ -704,6 +754,20 @@ struct Set {
 }
 
 const SETS: &[Set] = &[
+    scenes::ATTEMPTS,
+    scenes::SCENES,
+    lives::SPOTS,
+    lives::INJURIES,
+    lives::HEIRS,
+    bonds::FACTIONS,
+    bonds::BONDS,
+    bonds::CLAIMS,
+    bonds::DUES,
+    careers::CAREERS,
+    careers::ADVANCES,
+    careers::STUDIES,
+    powers::POWERS,
+    powers::CRAFTS,
     Set {
         at: "rewards",
         topic: "growth",
@@ -1090,9 +1154,14 @@ const TOPICS: &[(&str, &str)] = &[
     ("travel", "Travel"),
     ("growth", "Growth"),
     ("talk", "Talk"),
+    ("scenes", "Scenes"),
     ("world", "World"),
     ("kit", "Kit"),
     ("fight", "Fight"),
+    ("lives", "Injuries"),
+    ("bonds", "Bonds"),
+    ("careers", "Careers"),
+    ("powers", "Powers"),
     ("cards", "Card play"),
     ("tricks", "Tricks"),
     ("groups", "Groups"),
@@ -1406,6 +1475,20 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
         From::Encounters => named(&play["encounters"]),
         From::Cast => named(&play["people"]),
         From::Items => named(&play["items"]),
+        From::Said => scenes::said(doc),
+        From::Spots => named(&play["spots"]),
+        From::Injuries => named(&play["injuries"]),
+        From::Lives if play["body"].is_object() => vec![("body".into(), "Dying".into())],
+        From::Lives => Vec::new(),
+        From::Handed => lives::handed(doc),
+        From::Bonds => named(&play["bonds"]),
+        From::Careers => named(&play["careers"]),
+        From::Advances => named(&play["advances"]),
+        From::Studies => named(&play["studies"]),
+        From::Powers => named(&play["powers"]),
+        From::Mixed => powers::mixed(play),
+        From::Factions => named(&play["factions"]),
+        From::Abouts => bonds::abouts(play),
         From::Rewards => named(&play["rewards"]),
         From::Tokens => named(&play["tokens"]),
         From::Actions => named(&doc["procedures"]),
@@ -1485,6 +1568,21 @@ fn home(from: From) -> &'static str {
         From::Climates => "No climates yet. Name one under World.",
         From::Places => "No places yet. Name one under Travel.",
         From::Items => "No items yet. Name one under Kit.",
+        From::Spots => "No places on the body yet. Name one under Injuries.",
+        From::Injuries => "No injuries yet. Name one under Injuries.",
+        From::Lives => "Nobody can die yet. Switch it on under Injuries.",
+        From::Handed => "Characters have nothing of their own yet.",
+        From::Careers => "No careers yet. Name one under Careers.",
+        From::Advances => "No advances yet. Name one under Careers.",
+        From::Studies => "Nothing to get better at yet. Name it under Careers.",
+        From::Powers => "No powers yet. Name one under Powers.",
+        From::Mixed => "No options yet. Add one to a part.",
+        From::Bonds => "No bonds yet. Name one under Bonds.",
+        From::Factions => "No factions yet. Name one under Bonds.",
+        From::Abouts => {
+            "No factions yet. Name one under Bonds, or write this in an adventure with people."
+        }
+        From::Said => "No scenes yet. Name one under Scenes.",
         From::Rewards => "No rewards yet. Name one under Growth.",
         From::Tokens => "No tokens yet. Name one under World.",
         From::Actions => "No actions yet. Add one on the Engine page.",
@@ -1821,6 +1919,8 @@ fn field(
                 },
             )
         }
+        Input(key, label) => scenes::input(k, doc, at(key), label, held),
+        Within(key, fields) => within(s, k, doc, &at(key), &held[key], fields, site),
         Part(key, label, blank, fields) => {
             let (to, on, blank) = (at(key), !held[key].is_null(), *blank);
             let mut body = col().w_full().gap(8.0).child(pickers::switch(
@@ -1833,16 +1933,7 @@ fn field(
                 },
             ));
             if on {
-                let mut inner = nested();
-                // A check from the Engine page brings its own dice and numbers.
-                let borrowed = held[key]["uses"].is_string();
-                for spec in *fields {
-                    if borrowed && !matches!(spec, One("uses", ..) | Settled(..)) {
-                        continue;
-                    }
-                    inner = inner.child(field(s, k, doc, &at(key), &held[key], spec, site));
-                }
-                body = body.child(inner);
+                body = body.child(within(s, k, doc, &at(key), &held[key], fields, site));
             }
             body
         }
@@ -1870,12 +1961,18 @@ fn field(
                 false,
                 move |s| {
                     let mut entry = blank();
-                    if list.ends_with("/choose")
-                        || list.ends_with("/parts")
-                        || list.ends_with("/moves")
-                    {
+                    let named = [
+                        "/choose", "/parts", "/moves", "/tests", "/levels", "/stakes", "/adds",
+                        "/answers",
+                    ];
+                    if named.iter().any(|end| list.ends_with(end)) {
                         let taken: Vec<Value> =
                             read(s, &list).as_array().cloned().unwrap_or_default();
+                        entry["id"] = json!(fresh(&taken, "option"));
+                    }
+                    if list.ends_with("/options") {
+                        // They are named across parts, so no two are alike.
+                        let taken = powers::taken(&document(s)["journeys"]);
                         entry["id"] = json!(fresh(&taken, "option"));
                     }
                     if let Some(first) = only_resource(s) {
@@ -1945,6 +2042,26 @@ fn fresh(taken: &[Value], stem: &str) -> String {
         next += 1;
     }
     id
+}
+
+/// The fields of a part, under the entry it belongs to.
+fn within(
+    s: &Studio,
+    k: &Kit,
+    doc: &Value,
+    path: &str,
+    held: &Value,
+    fields: &'static [Field],
+    site: Site,
+) -> El {
+    // A check from the Engine page brings its own dice and numbers.
+    let borrowed = held["uses"].is_string();
+    let shown = fields
+        .iter()
+        .filter(|spec| !borrowed || matches!(spec, One("uses", ..) | Settled(..)));
+    shown.fold(nested(), |inner, spec| {
+        inner.child(field(s, k, doc, path, held, spec, site))
+    })
 }
 
 fn nested() -> El {
@@ -2267,9 +2384,11 @@ fn line_of(doc: &Value, row: &Value) -> String {
     for (key, one, many) in [
         ("needs", "requirement", "requirements"),
         ("connections", "way out", "ways out"),
+        ("adds", "addition", "additions"),
         ("rows", "row", "rows"),
         ("moves", "move", "moves"),
         ("choose", "option", "options"),
+        ("answers", "answer", "answers"),
     ] {
         match rows_of(&row[key]).count() {
             0 => {}
@@ -2498,7 +2617,9 @@ fn travel(s: &Studio, k: &Kit, doc: &Value) -> El {
 }
 
 /// The kinds of rule an adventure can add to its rulebook's.
-const OWN_TOPICS: &[&str] = &["talk", "kit", "fight", "world", "growth"];
+const OWN_TOPICS: &[&str] = &[
+    "talk", "scenes", "kit", "fight", "lives", "bonds", "careers", "powers", "world", "growth",
+];
 
 fn own_topic(s: &Studio) -> String {
     let picked = focus(s, OWN_TOPIC);
@@ -2614,6 +2735,14 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
             for spec in CARD_TABLE {
                 body = body.child(field(s, k, &doc, "journeys/cards", &held, spec, site));
             }
+        }
+        if open == "lives" {
+            let site = Site {
+                aims: false,
+                alone: true,
+            };
+            let held = read(s, "journeys");
+            body = body.child(field(s, k, &doc, "journeys", &held, &lives::DYING, site));
         }
         for set in SETS.iter().filter(|set| set.topic == open) {
             body = body.child(set_section(s, k, &doc, set).pt(12.0));
@@ -2794,13 +2923,27 @@ fn start_table(s: &mut Studio) {
 }
 
 fn press_offer(s: &mut Studio, seat: &str, label: &str, action: &str, target: Option<&str>) {
+    let written = format!("@engine.play.words.{action}");
+    let words = s.drafts.get(&written).map(|line| line.text.clone());
+    let words = words.unwrap_or_default();
+    tell(s, label, &written, |desk| {
+        desk.answer(seat, action, target, words.trim())
+    });
+}
+
+/// Do something at the try-out table and say what came of it.
+fn tell(
+    s: &mut Studio,
+    label: &str,
+    written: &str,
+    act: impl FnOnce(&mut Desk) -> Result<Told, String>,
+) {
     let doc = document(s);
     let Some((mut desk, _)) = table(s, &doc) else {
         return;
     };
-    let written = format!("@engine.play.words.{action}");
-    let words = s.drafts.get(&written).map(|line| line.text.clone());
-    let told = match desk.answer(seat, action, target, words.unwrap_or_default().trim()) {
+    let asked = desk.asking().is_some();
+    let told = match act(&mut desk) {
         Ok(told) => {
             let mut lines = vec![label.to_string()];
             for faces in &told.rolls {
@@ -2820,8 +2963,14 @@ fn press_offer(s: &mut Studio, seat: &str, label: &str, action: &str, target: Op
                 lines.push("Choose how to go on.".into());
             }
             keep_table(s, &doc.to_string(), &desk);
-            s.drafts.remove(&written);
+            s.drafts.remove(written);
             lines.join("\n")
+        }
+        // The rules called it off after an answer, so its question is gone too.
+        Err(reason) if asked && desk.asking().is_none() => {
+            keep_table(s, &doc.to_string(), &desk);
+            s.drafts.remove(written);
+            format!("{label}\n{reason}.")
         }
         Err(reason) => format!("{label}\nRefused: {reason}. Nothing changed."),
     };
@@ -2952,6 +3101,9 @@ fn try_it(s: &Studio, k: &Kit, doc: &Value) -> El {
         for line in told.lines() {
             card = card.child(paper::support(k, line));
         }
+        body = body.child(card);
+    }
+    if let Some(card) = scenes::ruling(k, &desk) {
         body = body.child(card);
     }
     body = body.child(screen(k, &panel));
@@ -3177,6 +3329,12 @@ fn screen(k: &Kit, panel: &Value) -> El {
     ] {
         if !row.is_empty() {
             lines.push(format!("{title}: {}", row.join(", ")));
+        }
+    }
+    for (title, rows) in crate::story_lines::lines(journey) {
+        if !rows.is_empty() {
+            lines.push(title.to_string());
+            lines.extend(rows);
         }
     }
     for pile in rows_of(&panel["zones"]) {

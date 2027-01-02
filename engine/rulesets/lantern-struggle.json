@@ -85,6 +85,36 @@
         "kind": "rule",
         "title": "Your procedures",
         "text": "This book starts empty of resolution rules. Write how attempts are rolled in the rules editor, then follow those pages at the table. Until then, use Speak for pure fiction and avoid Act checks the engine cannot resolve."
+      },
+      {
+        "id": "play-mark",
+        "kind": "rule",
+        "title": "Telling of the mark",
+        "text": "Take turns to say who made the mark, what it cost them, and the name it answers to, each in your own words. A line stands once every other player agrees. If somebody objects, put it another way. You can set a line before one that has already been told. Once the name is known, anyone may spend their move to say it and gain 1 resolve."
+      },
+      {
+        "id": "play-hurt",
+        "kind": "rule",
+        "title": "Blows and falling",
+        "text": "A hard blow lands on your lantern hand or your side. A numb hand takes 1 from every roll until somebody spends a move to rub the feeling back. At 0 guard you are falling, and you have two turns. Anyone beside you can spend a move to hold you up. You stay out of the struggle until you have guard again."
+      },
+      {
+        "id": "play-light",
+        "kind": "rule",
+        "title": "A light owed",
+        "text": "Spend a move to share your light, and the other gains 1 effort and owes you a light. Call one in later and they choose: hold it up for you, which gives you a move and costs them 1 effort, or leave you in the dark, which costs them 1 resolve. Nobody owes you more than three."
+      },
+      {
+        "id": "play-bearer",
+        "kind": "rule",
+        "title": "The lantern bearer",
+        "text": "Become the lantern bearer, and spend a move to carry the lantern and gain 1 guard. A bearer can pay 1 effort once to trim the wick, for 1 resolve. Carry it at least once before you put it down. Anyone can spend a move to stare into the dark. Do it twice while your resolve is 4 or less and you can grow used to it, for 2 resolve."
+      },
+      {
+        "id": "play-flame",
+        "kind": "rule",
+        "title": "The flame and its signals",
+        "text": "Pay 1 effort to keep a wick ready. Spend a move and a wick to shade the flame: you gain 1 resolve as each of the next three turns ends, and harm puts it out. You can also spend a move to signal to anyone in the party, yourself too. Pick what it says, resolve or guard, and how long it burns. One flash gives 1, and a long burn costs 1 effort and gives 2. Agree on a signal and it keeps its name for the next time."
       }
     ],
     "run": [
@@ -203,6 +233,13 @@
             "label": "Look",
             "type": "longtext",
             "placeholder": "What people notice first"
+          },
+          {
+            "key": "trusts",
+            "label": "Who walks beside you",
+            "type": "choice",
+            "from": "party",
+            "required": false
           }
         ]
       },
@@ -826,7 +863,507 @@
       ],
       "cards": {
         "face_down": []
-      }
+      },
+      "attempts": [
+        {
+          "id": "improvise",
+          "label": "Try something else",
+          "ruled": "next",
+          "kept": true,
+          "needs": [
+            {
+              "is": "resource",
+              "resource": "actions",
+              "at_least": 1
+            }
+          ],
+          "tests": [
+            {
+              "id": "nerve",
+              "label": "Nerve, with your resolve",
+              "check": {
+                "dice": {
+                  "count": 1,
+                  "sides": 6
+                },
+                "plus": [
+                  "resolve"
+                ],
+                "against": 5
+              }
+            },
+            {
+              "id": "force",
+              "label": "Force, with your effort",
+              "check": {
+                "dice": {
+                  "count": 1,
+                  "sides": 6
+                },
+                "plus": [
+                  "effort"
+                ],
+                "against": 5
+              }
+            }
+          ],
+          "levels": [
+            {
+              "id": "fair",
+              "label": "Fair",
+              "against": 5
+            },
+            {
+              "id": "desperate",
+              "label": "Desperate",
+              "against": 7
+            }
+          ],
+          "stakes": [
+            {
+              "id": "breath",
+              "label": "You win back one resolve, or the alarm rises by one",
+              "cost": [
+                {
+                  "resource": "actions",
+                  "amount": 1
+                }
+              ],
+              "success": [
+                {
+                  "do": "change",
+                  "resource": "resolve",
+                  "by": 1
+                }
+              ],
+              "failure": [
+                {
+                  "do": "clock",
+                  "track": "alarm",
+                  "by": 1
+                }
+              ]
+            },
+            {
+              "id": "mark",
+              "label": "You settle the mark at once, or the alarm rises by two",
+              "cost": [
+                {
+                  "resource": "actions",
+                  "amount": 1
+                },
+                {
+                  "resource": "effort",
+                  "amount": 1
+                }
+              ],
+              "success": [
+                {
+                  "do": "clock",
+                  "track": "settled",
+                  "by": 1
+                }
+              ],
+              "failure": [
+                {
+                  "do": "clock",
+                  "track": "alarm",
+                  "by": 2
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "scenes": [
+        {
+          "id": "mark",
+          "label": "Tell of the mark",
+          "asks": "What is told of the mark?",
+          "adds": [
+            {
+              "id": "maker",
+              "label": "Who made it"
+            },
+            {
+              "id": "price",
+              "label": "What it cost them",
+              "needs": [
+                {
+                  "is": "said",
+                  "said": "mark/maker"
+                }
+              ]
+            },
+            {
+              "id": "name",
+              "label": "The name it answers to",
+              "needs": [
+                {
+                  "is": "said",
+                  "said": "mark/price"
+                },
+                {
+                  "is": "said",
+                  "said": "mark/name",
+                  "not": true
+                }
+              ]
+            }
+          ],
+          "agrees": "others",
+          "round": true,
+          "earlier": true
+        }
+      ],
+      "doings": [
+        {
+          "id": "say-name",
+          "label": "Say its name",
+          "needs": [
+            {
+              "is": "said",
+              "said": "mark/name"
+            }
+          ],
+          "cost": [
+            {
+              "resource": "actions",
+              "amount": 1
+            }
+          ],
+          "gives": [
+            {
+              "do": "change",
+              "resource": "resolve",
+              "by": 1
+            }
+          ]
+        },
+        {
+          "id": "face-dark",
+          "label": "Stare into the dark",
+          "cost": [
+            {
+              "resource": "actions",
+              "amount": 1
+            }
+          ],
+          "gives": [
+            {
+              "do": "mark",
+              "study": "dark",
+              "at": 4
+            }
+          ]
+        }
+      ],
+      "spots": [
+        {
+          "id": "hand",
+          "label": "lantern hand",
+          "weight": 1,
+          "hurts": [
+            {
+              "at_least": 2,
+              "injury": "numb"
+            }
+          ]
+        },
+        {
+          "id": "side",
+          "label": "side",
+          "weight": 2,
+          "hurts": [
+            {
+              "at_least": 2,
+              "injury": "winded"
+            }
+          ]
+        }
+      ],
+      "injuries": [
+        {
+          "id": "numb",
+          "label": "Numb",
+          "bonuses": [
+            {
+              "by": -1
+            }
+          ],
+          "care": {
+            "label": "Rub the feeling back",
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ]
+          }
+        },
+        {
+          "id": "winded",
+          "label": "Winded",
+          "care": {
+            "label": "Catch a breath",
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ]
+          }
+        }
+      ],
+      "body": {
+        "health": "guard",
+        "turns": 2,
+        "help": {
+          "label": "Hold them up",
+          "cost": [
+            {
+              "resource": "actions",
+              "amount": 1
+            }
+          ]
+        }
+      },
+      "bonds": [
+        {
+          "id": "light",
+          "label": "A light owed",
+          "with": "players",
+          "most": 3,
+          "made": {
+            "label": "Share your light",
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "success": [
+              {
+                "do": "change",
+                "resource": "effort",
+                "by": 1,
+                "who": "target"
+              }
+            ]
+          }
+        }
+      ],
+      "claims": [
+        {
+          "id": "call-light",
+          "label": "Call in a light",
+          "bond": "light",
+          "spends": 1,
+          "answers": [
+            {
+              "id": "hold",
+              "label": "Hold it up for them",
+              "gives": [
+                {
+                  "do": "change",
+                  "resource": "actions",
+                  "by": 1,
+                  "who": "self"
+                },
+                {
+                  "do": "change",
+                  "resource": "effort",
+                  "by": -1,
+                  "who": "target"
+                }
+              ]
+            },
+            {
+              "id": "dark",
+              "label": "Leave them in the dark",
+              "gives": [
+                {
+                  "do": "change",
+                  "resource": "resolve",
+                  "by": -1,
+                  "who": "target"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "careers": [
+        {
+          "id": "bearer",
+          "label": "Lantern bearer",
+          "serves": {
+            "label": "Carry the lantern",
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "gives": [
+              {
+                "do": "change",
+                "resource": "guard",
+                "by": 1
+              }
+            ]
+          },
+          "least": 1
+        }
+      ],
+      "advances": [
+        {
+          "id": "wick",
+          "label": "Trim the wick",
+          "cost": [
+            {
+              "resource": "effort",
+              "amount": 1
+            }
+          ],
+          "gives": [
+            {
+              "do": "change",
+              "resource": "resolve",
+              "by": 1
+            }
+          ],
+          "careers": [
+            "bearer"
+          ]
+        }
+      ],
+      "studies": [
+        {
+          "id": "dark",
+          "label": "Grow used to the dark",
+          "gives": [
+            {
+              "do": "change",
+              "resource": "resolve",
+              "by": 2
+            }
+          ],
+          "ability": "resolve",
+          "repeats": true,
+          "levels": [
+            {
+              "id": "steady",
+              "label": "while steady",
+              "over": -99,
+              "marks": 0
+            },
+            {
+              "id": "shaken",
+              "label": "while shaken",
+              "over": 0,
+              "marks": 2
+            }
+          ]
+        }
+      ],
+      "powers": [
+        {
+          "id": "shade",
+          "label": "Shade the flame",
+          "cost": [
+            {
+              "resource": "actions",
+              "amount": 1
+            }
+          ],
+          "prepares": {
+            "label": "Keep a wick ready",
+            "cost": [
+              {
+                "resource": "effort",
+                "amount": 1
+              }
+            ]
+          },
+          "holds": {
+            "turns": 3,
+            "each_turn": [
+              {
+                "do": "change",
+                "resource": "resolve",
+                "by": 1
+              }
+            ]
+          },
+          "focus": true
+        }
+      ],
+      "crafts": [
+        {
+          "id": "signal",
+          "label": "Signal with the lantern",
+          "cost": [
+            {
+              "resource": "actions",
+              "amount": 1
+            }
+          ],
+          "onto": "party",
+          "parts": [
+            {
+              "id": "word",
+              "label": "What does it say?",
+              "options": [
+                {
+                  "id": "heart",
+                  "label": "Take heart",
+                  "gives": [
+                    {
+                      "do": "change",
+                      "resource": "resolve",
+                      "by": 1,
+                      "who": "target"
+                    }
+                  ]
+                },
+                {
+                  "id": "firm",
+                  "label": "Stand firm",
+                  "gives": [
+                    {
+                      "do": "change",
+                      "resource": "guard",
+                      "by": 1,
+                      "who": "target"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "long",
+              "label": "How long does it burn?",
+              "options": [
+                {
+                  "id": "flash",
+                  "label": "One flash"
+                },
+                {
+                  "id": "burn",
+                  "label": "A long burn",
+                  "price": 1,
+                  "times": 2
+                }
+              ]
+            }
+          ],
+          "pays": "effort",
+          "works_out": {
+            "label": "Agree on a signal"
+          }
+        }
+      ]
     },
     "tracks": [
       {

@@ -8,9 +8,9 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
-use crate::creation_plan;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::gm_desk::random_face;
+use crate::{creation_party, creation_plan};
 
 /// What a new campaign keeps of its rulebook's character creation.
 pub fn seed(book: &Value) -> Value {
@@ -25,8 +25,14 @@ pub fn seed(book: &Value) -> Value {
     if plan.is_null() {
         return Value::Null;
     }
-    json!({"plan": plan, "cast": book.get("characters").cloned().unwrap_or(json!([])),
-           "name": book["name"]})
+    let mut making = json!({"plan": plan, "name": book["name"],
+        "cast": book.get("characters").cloned().unwrap_or(json!([]))});
+    #[cfg(not(target_arch = "wasm32"))]
+    if creation_party::keeps_dice(&making["plan"]) {
+        let drawn = random_face(i64::from(i32::MAX));
+        making["dice"] = json!(drawn.expect("the table needs an OS random source"));
+    }
+    making
 }
 
 /// The form for a book that sets out only its sheet: the numbers a character
@@ -104,14 +110,18 @@ fn concept(sheet: &Value) -> &str {
     .unwrap_or("")
 }
 
-/// The book's ready characters, each worked out by its own rules.
-fn cast(making: &Value) -> Vec<Value> {
+/// The book's ready characters, each worked out by its own rules and by what
+/// the others at the table have.
+fn cast(campaign: &Value, seat: &str, plan: &Value) -> Vec<Value> {
+    let making = &campaign["making"];
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for draft in making["cast"].as_array().into_iter().flatten() {
         let mut draft = draft.clone();
         let given = draft.as_object_mut().and_then(|row| row.remove("id"));
-        let read = creation_plan::check(&making["plan"], &draft);
+        let mut read = creation_plan::check(plan, &draft);
+        // Its numbers are the author's, so there are no dice to keep to.
+        creation_party::share(campaign, seat, plan, &mut read);
         let sheet = &read["sheet"];
         let mut id = given
             .as_ref()
@@ -144,11 +154,12 @@ pub fn choice(campaign: &Value, seat: &str) -> Value {
     if chosen(campaign, seat) {
         return Value::Null;
     }
+    let plan = creation_party::plan_for(campaign, seat);
     json!({
         "ruleset": campaign["ruleset"],
         "ruleset_name": making["name"],
-        "schema": creation_plan::form(&making["plan"], &json!({})),
-        "premades": cast(making),
+        "schema": creation_plan::form(&plan, &json!({})),
+        "premades": cast(campaign, seat, &plan),
         "written": {"name": row["name"], "concept": concept(row)},
         "draft": Value::Null,
     })
@@ -161,8 +172,8 @@ pub fn written(campaign: &Value, seat: &str) -> Value {
 
 /// Work out a draft as it stands. Nothing is kept: the page holds the draft.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn check(campaign: &Value, body: &Value) -> Result<Value, String> {
-    let plan = &campaign["making"]["plan"];
+pub fn check(campaign: &Value, seat: &str, body: &Value) -> Result<Value, String> {
+    let plan = &creation_party::plan_for(campaign, seat);
     if !plan.is_object() {
         return Err("This game has no characters to make.".into());
     }
@@ -173,10 +184,23 @@ pub fn check(campaign: &Value, body: &Value) -> Result<Value, String> {
     let sheet = if asked.is_empty() {
         body["sheet"].clone()
     } else {
-        creation_plan::roll(plan, &body["sheet"], asked, throw)?
+        let parts = plan["sections"].as_array().into_iter().flatten();
+        let once = parts
+            .clone()
+            .any(|row| row["id"] == asked && row["once"] == true);
+        match once {
+            true => {
+                let dice = creation_party::dice(campaign, seat, asked);
+                creation_plan::roll(plan, &body["sheet"], asked, dice)?
+            }
+            false => creation_plan::roll(plan, &body["sheet"], asked, throw)?,
+        }
     };
     let mut result = creation_plan::check(plan, &sheet);
-    result["form"] = creation_plan::form(plan, &sheet);
+    creation_party::judge(campaign, seat, plan, &sheet, &mut result);
+    let mut form = creation_plan::form(plan, &sheet);
+    creation_party::settle(campaign, seat, plan, &sheet, &mut form);
+    result["form"] = form;
     Ok(
         json!({"rev": body["rev"].as_i64().unwrap_or(0), "rolled": !asked.is_empty(),
               "sheet": sheet, "result": result}),
@@ -199,18 +223,23 @@ pub fn choose(campaign: &mut Value, seat: &str, command: &Value) -> Result<(), S
     if chosen(campaign, seat) {
         return Err("Your character is already chosen.".into());
     }
+    let plan = creation_party::plan_for(campaign, seat);
     let mode = word(command, "mode");
     let sheet = match mode {
         "written" => row.clone(),
         "premade" => {
             let wanted = &command["premade"];
-            let found = cast(&making).into_iter().find(|row| &row["id"] == wanted);
+            let found = cast(campaign, seat, &plan)
+                .into_iter()
+                .find(|row| &row["id"] == wanted);
             let found = found.ok_or("This book has no such character.")?;
             ready(&found["issues"])?;
             found["sheet"].clone()
         }
         "build" => {
-            let read = creation_plan::check(&making["plan"], &command["sheet"]);
+            let draft = &command["sheet"];
+            let mut read = creation_plan::check(&plan, draft);
+            creation_party::judge(campaign, seat, &plan, draft, &mut read);
             ready(&read["issues"])?;
             read["sheet"].clone()
         }
@@ -361,6 +390,6 @@ mod tests {
         let mut table = campaign();
         table["making"] = Value::Null;
         assert!(choice(&table, "ada").is_null());
-        assert!(check(&table, &json!({"sheet": {}})).is_err());
+        assert!(check(&table, "ada", &json!({"sheet": {}})).is_err());
     }
 }

@@ -322,6 +322,37 @@ impl Desk {
         session.map_or(Value::Null, |session| session["seating"]["turn"].clone())
     }
 
+    /// What waits for the GM: the question, and each answer by the name it has.
+    pub fn gm_asked(&self) -> Option<(String, Vec<(String, Value)>)> {
+        let pause = &self.open.as_ref()?["pause"];
+        let allowed = pause["external"]["allowed"].as_array();
+        let allowed = allowed.filter(|_| pause["participant"] == "gm")?;
+        let named = |row: &Value| {
+            let value = row.get("value").unwrap_or(row);
+            let name = row.get("label").unwrap_or(value);
+            let name = name
+                .as_str()
+                .map_or_else(|| name.to_string(), str::to_string);
+            (name, value.clone())
+        };
+        let asked = pause["prompt"].as_str().unwrap_or("").to_string();
+        Some((asked, allowed.iter().map(named).collect()))
+    }
+
+    /// Answer as the GM.
+    pub fn rule(&mut self, value: &Value) -> Result<Told, String> {
+        let open = self.open.clone().filter(|_| self.gm_asked().is_some());
+        let mut session = open.ok_or("Nothing waits for the GM")?;
+        let acting = self.asked["actor"].as_str().unwrap_or("").to_owned();
+        session["document"] = self.document.clone();
+        let mut command = json!({"schema": 1, "type": "answer", "actor": acting,
+            "choice": {"value": value}, "facts": self.story_facts()});
+        if self.asked["target"].is_string() {
+            command["view"] = self.view(&acting);
+        }
+        self.apply(session, command, &acting)
+    }
+
     /// The seat's own screen: its offers, balances, piles and journey.
     pub fn panel(&self, actor: &str) -> Result<Value, String> {
         let shown = crate::offers::offers(&self.view(actor).to_string())?;
@@ -464,6 +495,14 @@ impl Desk {
         told.says
             .extend(crate::commitments::told(&body, heard, name));
         match body["status"].as_str().unwrap_or("") {
+            // Called off, so the question is over and the table goes on.
+            "cancelled" => {
+                self.state_after(&body);
+                self.open = None;
+                self.asked = Value::Null;
+                let why = body["reason"].as_str().unwrap_or("cancelled");
+                return Err(why.into());
+            }
             "completed" | "ticked" => {
                 self.state_after(&body);
                 self.open = None;

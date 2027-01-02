@@ -17,6 +17,7 @@ mod words;
 pub(crate) use bring::carries;
 pub use bring::{bring, misshapen};
 pub use check::diagnose;
+pub(crate) use check::each_effect;
 pub use expand::{expand, granted_procedures};
 pub use gather::gather;
 pub(crate) use state::card;
@@ -77,6 +78,63 @@ pub enum Effect {
     },
     Learn {
         fact: String,
+    },
+    /// Hurts somebody. Without a place it is an injury of the whole body.
+    Injure {
+        injury: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        spot: String,
+        #[serde(default)]
+        who: Who,
+    },
+    /// Changes what somebody holds over somebody else, or ends it. Without a
+    /// name it is between whoever acts and the target.
+    Bond {
+        bond: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        by: i64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        about: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        ends: bool,
+        /// Who holds it.
+        #[serde(default)]
+        who: Who,
+    },
+    /// Counts what was just tried towards getting better at something. The
+    /// difficulty is the check's own unless `at` says it.
+    Mark {
+        study: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<i64>,
+    },
+    /// Somebody can use a power from now on, or can no longer.
+    Teach {
+        power: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        remove: bool,
+        #[serde(default)]
+        who: Who,
+    },
+    /// Ends what somebody holds or gathers. `upon` ends what is held on them
+    /// instead. Without a name it is every power.
+    Break {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        power: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        upon: bool,
+        #[serde(default)]
+        who: Who,
+    },
+    /// A career is over, without what leaving it gives.
+    Dismiss {
+        #[serde(default)]
+        who: Who,
+    },
+    /// Somebody's life ends, whatever health they had.
+    Die {
+        #[serde(default)]
+        who: Who,
     },
     Status {
         status: String,
@@ -226,6 +284,59 @@ pub enum Need {
     Token {
         token: String,
         at_least: i64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    /// Something a player added to the story has been agreed to. It is named by
+    /// its scene and what was added, as `scene/addition`.
+    Said {
+        said: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    /// The character has this injury, or any, there or anywhere.
+    Hurt {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        injury: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        spot: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    /// Somebody holds this much over somebody else. Without a name it is the
+    /// target, or anyone. The party's is all of theirs together.
+    Bond {
+        bond: String,
+        at_least: i64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        about: String,
+        #[serde(default)]
+        who: Who,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    /// Somebody is in a career, or any, and has served so many good terms.
+    Career {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        career: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        terms: i64,
+        /// One they have left counts too.
+        #[serde(default, skip_serializing_if = "is_false")]
+        past: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    /// How somebody stands with a power.
+    Power {
+        power: String,
+        #[serde(default)]
+        how: crate::powers::Stand,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    Advance {
+        advance: String,
         #[serde(default, skip_serializing_if = "is_false")]
         not: bool,
     },
@@ -875,6 +986,12 @@ pub struct Journeys {
     pub topics: Vec<Topic>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub doings: Vec<Doing>,
+    /// What a player may try that nobody wrote a rule for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attempts: Vec<crate::scenes::Attempt>,
+    /// What players may add to the story.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scenes: Vec<crate::telling::Scene>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub climates: Vec<Climate>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -895,6 +1012,39 @@ pub struct Journeys {
     pub fight: Option<Fight>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cards: Option<Cards>,
+    /// Where blows land, what they leave, and what happens as health runs out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spots: Vec<crate::body::Spot>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub injuries: Vec<crate::body::Injury>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<crate::body::Body>,
+    /// Who a player can go on as once their character is dead.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub heirs: Vec<crate::body::Heir>,
+    /// What characters hold over one another, what it can be used for, and the
+    /// rolls that call it in.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bonds: Vec<crate::bonds::Bond>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub claims: Vec<crate::bonds::Claim>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dues: Vec<crate::bonds::Due>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub factions: Vec<crate::bonds::Faction>,
+    /// Life paths, what is bought in them, and what is learned by trying.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub careers: Vec<crate::careers::Career>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub advances: Vec<crate::careers::Advance>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub studies: Vec<crate::careers::Study>,
+    /// Powers that are learned, made ready and held, and those that players
+    /// put together.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub powers: Vec<crate::powers::Power>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub crafts: Vec<crate::crafts::Craft>,
     /// The adventure's aims by name, filled by [`bring`] for its own rules.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub aims: Vec<String>,

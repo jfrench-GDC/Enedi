@@ -191,6 +191,43 @@ fn a_blank_book_rolls_ratings_and_looks_a_number_up() {
     assert_eq!(plan["sections"][1]["locked"], true);
 }
 
+/// A crew is made together: one of each job, a purse for all of them, somebody
+/// each of them trusts, and dice that fall once.
+#[test]
+fn a_blank_book_lets_a_party_make_its_characters_together() {
+    let mut rt = blank_book();
+    press_key(&mut rt, "making-start");
+    press_key(&mut rt, "making-sections-0-open");
+    add(&mut rt, "making-sections-0-new", "Job");
+    choose(&mut rt, "making-sections-0-fields-1-type", 2);
+    add(&mut rt, "making-sections-0-fields-1-options-new", "Cook");
+    add(&mut rt, "making-sections-0-fields-1-options-new", "Pilot");
+    press_key(&mut rt, "making-sections-0-fields-1-sole");
+    add(&mut rt, "making-sections-0-new", "Trusts");
+    choose(&mut rt, "making-sections-0-fields-2-type", 2);
+    choose(&mut rt, "making-sections-0-fields-2-from", 1);
+    press_key(&mut rt, "making-sections-0-fields-2-required");
+
+    press_key(&mut rt, "making-add-ratings");
+    add(&mut rt, "making-sections-1-new", "Might");
+    write(&mut rt, "making-sections-1-items-0-max-lit", "6");
+    press_key(&mut rt, "making-sections-1-dice");
+    press_key(&mut rt, "making-sections-1-once");
+    press_key(&mut rt, "making-sections-1-budget");
+    press_key(&mut rt, "making-sections-1-budget-party");
+
+    let plan = plan(&rt);
+    assert_eq!(enedi_core::creation_plan::faults(&plan), [], "{plan}");
+    let fields = &plan["sections"][0]["fields"];
+    assert_eq!(fields[1]["sole"], true);
+    assert_eq!(fields[2]["from"], "party");
+    let might = &plan["sections"][1];
+    assert_eq!(
+        (&might["once"], &might["budget"]["party"]),
+        (&json!(true), &json!(true))
+    );
+}
+
 /// One rule gives every skill its number from the ability it uses.
 #[test]
 fn a_blank_book_works_out_one_number_for_each_name() {
