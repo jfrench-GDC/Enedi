@@ -45,7 +45,7 @@ fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
                 .justify_center()
                 // The open page is marked on the side that faces it.
                 .border_sides(
-                    [0.0, 0.0, 0.0, 3.0],
+                    [0.0, 3.0, 0.0, 0.0],
                     if on {
                         shell::brass()
                     } else {
