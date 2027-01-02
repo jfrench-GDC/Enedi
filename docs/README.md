@@ -15,7 +15,8 @@ The founding statement and creative principles are the opening of `../README.md`
 
 | Doc | What it is |
 | --- | --- |
-| [plan.md](./plan.md) | Full Rust platform destination, milestones M0–M8 and the product backlog |
+| [plan.md](./plan.md) | Full Rust platform destination, milestones M0–M23 and the product backlog |
+| [procedure-audit.md](./procedure-audit.md) | What exists for each blank-book procedure and which milestone finishes it |
 | [concept.md](./concept.md) | Earlier concept notes. Where they conflict with the README, the README wins |
 | [experiment-a.md](./experiment-a.md) | Experiment A — listening / adaptation gate |
 | [decision-log.md](./decision-log.md) | Accepted, deferred, and reframed decisions |

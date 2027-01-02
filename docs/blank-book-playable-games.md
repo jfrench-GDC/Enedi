@@ -1,6 +1,6 @@
 # Blank-book playable games
 
-**Planning only. Blocked until all current [M2 routes](plan.md#m2--port-real-systems-through-the-seated-route) land.** Before starting implementation, record the landed revisions and route evidence against the M2 checklist, including neutrality, installed play and the no-fallback checks. An open route keeps this queue closed. M2.1 combat already has a place in the queue. Keep its detailed combat brief intact.
+**Open since 2 January 2027.** The [M2 routes](plan.md#m2--port-real-systems-through-the-seated-route) this queue waited for are signed off. Milestones [M9 to M23](plan.md#m9-to-m23--after-the-port) in the plan give every row an owner and set the order, and the [procedure audit](procedure-audit.md) says what each already has. Where the order below differs, the plan wins. Keep the M2.1 combat brief intact.
 
 A creator must be able to start with an empty Studio Book, build any tabletop RPG, board game or card game they can imagine, publish it and play it through to its authored ending. Every creative decision belongs to the author. No code, JSON, internal identifiers, hand-written expressions, catalogue starter or model is required. A player can attempt an action, see what happened and continue after a restart. A refusal changes no gameplay state.
 

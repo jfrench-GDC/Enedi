@@ -1,6 +1,6 @@
 # Blank-book stress test against published games
 
-**Design review only.** The [build queue](blank-book-playable-games.md#build-order) stays blocked until the current M2 routes land. M2.1 combat stays first. This review compares 32 published games or rulesets against the [procedure catalogue](blank-book-procedures.md) as proposed. It does not certify any implementation or whole game.
+**Design review only.** The [build queue](blank-book-playable-games.md#build-order) is open, and the [plan](plan.md#m9-to-m23--after-the-port) gives each row a milestone. This review compares 32 published games or rulesets against the [procedure catalogue](blank-book-procedures.md) as proposed. It does not certify any implementation or whole game.
 
 For each game, isolate a decision that could invalidate a playthrough. Trace who can know and choose what, which state the decision reads, what can interrupt it and what must survive. The linked rules or publisher descriptions anchor the examples. The last column gives a proposed test, sometimes with deliberately changed rules. Use original authored fixtures in Studio. Never key engine behaviour to these titles.
 

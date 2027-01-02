@@ -4,7 +4,7 @@
 
 **Scope.** One proposed Studio-to-table test per ranked entry. The 100 entries overlap the earlier 49 comparisons. Keep separate editions and products even where a rule can be shared. These tests are design probes, not evidence that the games run. The title links point to rules, publisher material or reference aids for the mechanic. Some cover a related printing. Confirm the exact edition and its exceptions before signing off a game.
 
-**Finding.** 57 tests have a plausible route in the [existing build queue](blank-book-playable-games.md#build-order). The other 43 depend on the six extensions below. Assigning each case one primary row keeps the count reproducible. A case can still depend on other rows. No completion status changes. All work stays behind the current M2 routes and M2.1 combat.
+**Finding.** 57 tests have a plausible route in the [existing build queue](blank-book-playable-games.md#build-order). The other 43 depend on the six extensions below. Assigning each case one primary row keeps the count reproducible. A case can still depend on other rows. No completion status changes. The queue is open, and the [plan](plan.md#m9-to-m23--after-the-port) gives each row a milestone.
 
 ## Build extensions
 

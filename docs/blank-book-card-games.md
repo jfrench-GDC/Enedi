@@ -4,7 +4,7 @@
 
 **Planning only.** 64 of the 100 proposed decisions have a plausible route through the [existing queue](blank-book-playable-games.md#build-order). The remaining 36 need one of the eight extensions below. Each entry has one primary assignment. Overlap with previous registers is intentional. A second panel tests eight trading card games and seven living card games regardless of rank. Its results are outside the 100-row count.
 
-Keep the existing M2 gate and M2.1 combat order. These are proposed tests using original projects. The title links identify BGG records. Supporting references include publisher rules, player aids and summaries. Check the selected edition and any relevant errata before claiming a game works. No entry is certified playable by this review.
+The queue is open, and the [plan](plan.md#m9-to-m23--after-the-port) gives each row a milestone. These are proposed tests using original projects. The title links identify BGG records. Supporting references include publisher rules, player aids and summaries. Check the selected edition and any relevant errata before claiming a game works. No entry is certified playable by this review.
 
 ## What to build
 
