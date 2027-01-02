@@ -202,6 +202,10 @@ impl Desk {
             .collect();
         let here = self.people.iter().find(|person| person.id == actor);
         let kept = |key: &str, empty: Value| self.state.get(key).cloned().unwrap_or(empty);
+        // Before a character's first action they hold what the rules give them.
+        let held = self.state.get("zones").and_then(Value::as_object).cloned();
+        let mut piles = held.unwrap_or_else(|| crate::staged::shared_piles(&self.document));
+        crate::piles::seed_personal(&self.document, &mut piles, actor);
         let mut view = json!({
             "actor": actor, "kind": here.map_or("", |person| &person.kind), "present": here.is_some(),
             "alive": true, "ended": false,
@@ -210,7 +214,7 @@ impl Desk {
             "scene_actors": people,
             "procedures": self.document["procedures"], "instruments": self.list("instruments"),
             "resources": self.by_id("resources"), "tracks": self.by_id("tracks"),
-            "zones": kept("zones", json!({})), "zone_meta": self.list("zones"),
+            "zones": piles, "zone_meta": self.list("zones"),
             "cards": crate::piles::seed_cards(&crate::piles::live_doc(&self.document, &kept("cards", Value::Null))),
             "presents": self.document["presents"],
             "values": kept("values", json!({})), "conditions": kept("conditions", json!([])),
@@ -218,7 +222,7 @@ impl Desk {
             "known_facts": self.known(actor), "scenario_facts": self.story_facts(),
             "done_procs": kept("done_procs", json!([])), "dice": self.dice(),
             "journeys": self.document["journeys"], "journey": self.journey(),
-            "turns": self.document["turns"],
+            "turns": self.document["turns"], "tricks": self.document["tricks"],
             "seating": {"order": self.seats(), "turn": self.turn()},
         });
         if let Some(open) = &self.open {

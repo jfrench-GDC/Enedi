@@ -794,6 +794,7 @@ impl Reader {
             "blows",
             "cards",
             "tokens",
+            "tricks",
             "facts",
             "procedures",
             "ends",
@@ -1107,6 +1108,10 @@ impl Reader {
                 self.field(from, Changes, &["conditions"], step, key, path);
             }
             "call" | "wait" => link(self, "procedure", Calls, &["procedures"]),
+            "trick" => {
+                link(self, "trick", Changes, &["tricks"]);
+                self.card(from, Reads, step, "card", path);
+            }
             "draw" => {
                 link(self, "from", Changes, ZONES);
                 link(self, "to", Changes, ZONES);
@@ -1187,6 +1192,9 @@ impl Reader {
                 Some("dice") => self.each(from, Reads, &["dice"], &under(&at, "each")),
                 Some(pile) if pile.starts_with("zone.") => {
                     self.name(from, Reads, pile, &under(&at, "each"))
+                }
+                Some(trick) if trick.starts_with("trick.") => {
+                    self.to(from, Reads, &["tricks"], &trick[6..], &under(&at, "each"))
                 }
                 Some(_) => self.field(from, Reads, RES, option, "each", &at),
                 None => {}
@@ -1521,6 +1529,15 @@ impl Reader {
                 self.field(&from, Needs, &["resources"], &row["when"], "resource", &at);
                 self.field(&from, Needs, &["tracks"], &row["when"], "track", &at);
             }
+        }
+        for (at, row) in rows(document, "tricks") {
+            let from = format!("tricks.{}", named(row, "id").unwrap_or(""));
+            let at = under(&under(doc, "tricks"), at);
+            for key in ["hand", "table", "taken"] {
+                self.field(&from, Changes, &["zones"], row, key, &at);
+            }
+            let trump = under(&at, "trump");
+            self.field(&from, Reads, &["zones"], &row["trump"], "last_in", &trump);
         }
         for (at, row) in rows(document, "zones") {
             let from = format!("zones.{}", named(row, "id").unwrap_or(""));

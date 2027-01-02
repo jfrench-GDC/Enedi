@@ -97,6 +97,7 @@ mod table_seats;
 mod table_studio;
 mod tiny_test;
 mod trap;
+mod tricks;
 mod unwritten_attempts;
 mod wave4_remaining;
 mod wave5_live;
