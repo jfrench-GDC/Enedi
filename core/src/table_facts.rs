@@ -350,7 +350,8 @@ fn in_private(campaign: &Value, command: &Value) -> bool {
     // The table itself says what a clock did.
     command["type"] == "clock"
         || (command["type"] == "answer"
-            && crate::questions::waits_for(open_question(campaign), "").is_some())
+            && (crate::questions::waits_for(open_question(campaign), "").is_some()
+                || open_question(campaign)["tell"] == true))
 }
 
 /// What a command did, by its name on the desk.

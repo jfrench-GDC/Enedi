@@ -3016,6 +3016,7 @@ fn offer_row(s: &Studio, k: &Kit, seat: &str, offer: &Value) -> El {
 fn screen(k: &Kit, panel: &Value) -> El {
     let mut lines: Vec<String> = Vec::new();
     lines.extend(panel["turn"]["says"].as_str().map(str::to_string));
+    lines.extend(rows_of(&panel["signals"]).filter_map(|row| row.as_str().map(str::to_string)));
     lines.extend(rows_of(&panel["table"]).map(|row| crate::desk::place_line(row, &pretty)));
     let journey = &panel["journey"];
     if let Some(place) = journey["place"]["name"].as_str() {

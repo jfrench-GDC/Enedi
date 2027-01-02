@@ -209,6 +209,7 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("as", "Name of the answer", Name),
             entry!("participant", "Who is asked", Special),
             entry!("options", "Answers", Special),
+            entry!("tell", "Who hears the answer", Special),
             entry!("time", "Time to answer", Special),
             entry!("name_as", "Also keep what the answer is called as", Name),
         ],
@@ -368,6 +369,7 @@ fn matters(step: &Value, key: &str) -> bool {
         ("amend", "as") => false,
         ("choice", "name_as") => step["sealed"].is_null(),
         ("choice", "time") => clock::can_be_timed(step),
+        ("choice", "tell") => talk::can_tell(step),
         ("unseal", "as") => step["whose"] == "self" && step["next"] == true,
         // The words come from an earlier answer.
         ("place" | "amend", "label") => !step["label"]["ref"].is_string(),
@@ -1232,6 +1234,7 @@ impl Editor<'_> {
             ("gather" | "select" | "recheck" | "contest" | "grade", _) => {
                 self.composing(site, step, key, label, known)
             }
+            ("choice", "tell") => self.who_hears(site, step, label, known),
             ("observe", _) => self.writing_down(site, step, key, label, known),
             ("pay" | "pot", _) => self.paying(site, step, key, label, known),
             ("respond" | "affect", _) => self.answering(site, step, key, label, known),

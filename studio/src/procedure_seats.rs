@@ -59,8 +59,10 @@ fn usual(step: &Value) -> Value {
     }
 }
 
-/// Keep the clock of a question in step with who is asked and what they can say.
+/// Keep the clock of a question, and who hears its answer, in step with who is
+/// asked and what they can say.
 pub(super) fn mend(step: &mut serde_json::Map<String, Value>) {
+    talk::mend_tell(step);
     let mut now = Value::Object(step.clone());
     if !now["time"].is_object() {
         return;

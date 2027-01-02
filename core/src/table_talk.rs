@@ -6,6 +6,9 @@
 //! The table keeps who said what, so that a result that a person vouched for never
 //! passes for one that the rules worked out. A later `observe` step can correct
 //! what was written down, and the steps after it read both the old and the new.
+//!
+//! A `choice` step with a `tell` is a message: only the seats it is for learn what
+//! was picked or written, and the author limits what may be said.
 
 use serde_json::{json, Map, Value};
 
@@ -258,11 +261,189 @@ pub fn given(rows: &Value) -> Map<String, Value> {
     .collect()
 }
 
-/// The lines the table hears about results that were settled just now.
+/// The lines the table hears about results that were settled, and about messages
+/// that were sent, just now.
 pub fn lines(applied: &Value, heard: usize, name: impl Fn(&str) -> String) -> Vec<String> {
     let rows = applied["events"].as_array().into_iter().flatten();
     rows.skip(heard)
-        .filter(|event| event["id"] == "observed")
-        .filter_map(|event| told(event, &name))
+        .filter_map(|event| match event["id"].as_str()? {
+            "observed" => told(event, &name),
+            "signalled" => {
+                let to = event["payload"]["to"].as_array()?.iter();
+                let to: Vec<String> = to.filter_map(Value::as_str).map(&name).collect();
+                let from = name(event["payload"]["from"].as_str()?);
+                Some(format!("{from} sends a message to {}.", to.join(", ")))
+            }
+            _ => None,
+        })
         .collect()
+}
+
+/// The fields of `tell`.
+pub const TELL_KEYS: [&str; 5] = ["who", "when", "never", "most", "seen"];
+/// What the others learn: that a message was sent, or nothing at all.
+pub const SEEN: [&str; 2] = ["that", "nothing"];
+/// How many messages a table keeps. The oldest go first.
+pub const KEPT: usize = 40;
+pub const NOBODY: &str = "There is nobody to tell";
+
+pub fn tells(node: &Value) -> bool {
+    node["tell"].is_object()
+}
+
+/// Why a message may not say this, if it may not. `never` holds the words that
+/// are not allowed.
+pub fn unsaid(words: &str, never: &[String], most: Option<i64>) -> Result<(), String> {
+    let count = words.split_whitespace().count() as i64;
+    if let Some(most) = most.filter(|most| count > *most) {
+        let word = if most == 1 { "word" } else { "words" };
+        return Err(format!("Say it in at most {most} {word}"));
+    }
+    // Spaces and marks do not make another word of it.
+    let plain = |words: &str| -> String {
+        let letters = words.chars().filter(|one| one.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    let said = plain(words);
+    let found = never.iter().find(|word| {
+        let word = plain(word);
+        !word.is_empty() && said.contains(&word)
+    });
+    found.map_or(Ok(()), |word| {
+        Err(format!("You may not say \u{201c}{word}\u{201d}"))
+    })
+}
+
+/// The messages that this seat sent or got, with names, the latest last.
+pub fn shown(kept: &Value, seat: &str, name: impl Fn(&str) -> String) -> Vec<String> {
+    let rows = kept.as_array().into_iter().flatten();
+    rows.filter(|row| meant_for(row, seat))
+        .map(|row| {
+            let words = row["words"].as_str().unwrap_or("");
+            let to = row["to"].as_array().into_iter().flatten();
+            let to: Vec<String> = to.filter_map(Value::as_str).map(&name).collect();
+            match row["from"] == seat {
+                true => format!("You told {}: {words}", to.join(", ")),
+                false => format!(
+                    "{} told you: {words}",
+                    name(row["from"].as_str().unwrap_or(""))
+                ),
+            }
+        })
+        .collect()
+}
+
+fn meant_for(row: &Value, seat: &str) -> bool {
+    let to = row["to"].as_array().into_iter().flatten();
+    row["from"] == seat || to.into_iter().any(|name| name == seat)
+}
+
+/// Take out of a view the messages that are for others.
+pub fn hide(value: &mut Value, seat: &str) {
+    match value {
+        Value::Object(map) => {
+            if let Some(rows) = map.get_mut("signals").and_then(Value::as_array_mut) {
+                rows.retain(|row| meant_for(row, seat));
+            }
+            let private: Vec<String> = (map.get("locals_meta").and_then(Value::as_object))
+                .into_iter()
+                .flatten()
+                .filter(|(_, meta)| meta["told"].is_object() && !meant_for(&meta["told"], seat))
+                .map(|(name, _)| name.clone())
+                .collect();
+            for part in ["locals", "locals_meta", "outputs"] {
+                if let Some(rows) = map.get_mut(part).and_then(Value::as_object_mut) {
+                    rows.retain(|name, _| !private.contains(name));
+                }
+            }
+            map.values_mut().for_each(|child| hide(child, seat));
+        }
+        Value::Array(rows) => rows.iter_mut().for_each(|row| hide(row, seat)),
+        _ => {}
+    }
+}
+
+/// What is wrong with the `tell` on a question, and where.
+pub fn tell_faults(step: &Value) -> Vec<(String, &'static str)> {
+    let tell = &step["tell"];
+    let mut out = vec![];
+    let mut fault = |field: &str, text: &'static str| out.push((format!("tell{field}"), text));
+    let Some(map) = tell.as_object() else {
+        fault("", "say who hears the answer");
+        return out;
+    };
+    for key in map.keys().filter(|key| !TELL_KEYS.contains(&key.as_str())) {
+        fault(&format!(".{key}"), "a message has no such field");
+    }
+    if !crate::seats::WHO.contains(&tell["who"].as_str().unwrap_or("")) {
+        fault(".who", "choose who hears the answer");
+    }
+    if !tell["seen"].is_null() && !SEEN.iter().any(|seen| tell["seen"] == *seen) {
+        fault(".seen", "choose what the others learn");
+    }
+    let written = step["write"].is_i64();
+    if !tell["most"].is_null() && !(written && tell["most"].as_i64().is_some_and(|n| n > 0)) {
+        fault(
+            ".most",
+            "only a written message has a number of words, from 1 up",
+        );
+    }
+    if !tell["never"].is_null() && !(written && tell["never"].is_array()) {
+        fault(
+            ".never",
+            "only a written message has words that are not allowed",
+        );
+    }
+    let one = ["participant", "participants", "external", "sealed"];
+    let several = crate::seats::several(step["ask"]["who"].as_str().unwrap_or(""));
+    if several || one.iter().any(|key| !step[*key].is_null()) {
+        fault(
+            "",
+            "a message comes from one player, so ask one player for it",
+        );
+    }
+    if step["as"].as_str().is_none_or(str::is_empty) {
+        fault(
+            "",
+            "name this question, so that the table can keep the message",
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_keeps_to_the_words_it_may_use() {
+        let never = ["Ship".to_string(), "two words".into(), "!".into()];
+        let may = |words: &str, most| unsaid(words, &never, most);
+        assert_eq!(may("sail", Some(1)), Ok(()));
+        for words in ["SHIP", "s-h-i-p", "steamships", "s h i p", "Two  Words"] {
+            assert!(may(words, None).is_err(), "{words}");
+        }
+        assert_eq!(may("a b", Some(1)).unwrap_err(), "Say it in at most 1 word");
+    }
+
+    #[test]
+    fn only_who_it_is_for_reads_a_message() {
+        let told = json!({"from": "ada", "to": ["bo"], "words": "Red"});
+        let kept = json!({"signals": [told], "frames": [{"locals": {"hint": "red", "x": 1},
+            "locals_meta": {"hint": {"told": told, "value": "red"}, "x": {"value": 1}}}]});
+        for (seat, reads) in [("ada", true), ("bo", true), ("cy", false)] {
+            let mut view = kept.clone();
+            hide(&mut view, seat);
+            assert_eq!(
+                view.to_string().to_lowercase().contains("red"),
+                reads,
+                "{seat}: {view}"
+            );
+            assert_eq!(view["frames"][0]["locals"]["x"], 1);
+        }
+        let said = |seat: &str| shown(&kept["signals"], seat, str::to_uppercase);
+        assert_eq!(said("ada"), ["You told BO: Red"]);
+        assert_eq!(said("bo"), ["ADA told you: Red"]);
+        assert!(said("cy").is_empty());
+    }
 }

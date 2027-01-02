@@ -1419,6 +1419,19 @@ fn walk_steps(
                         }
                     }
                 }
+                if step.get("tell").is_some() {
+                    for (field, text) in crate::table_talk::tell_faults(step) {
+                        diags.push(diag(&format!("{at}.{field}"), text));
+                    }
+                    let tell = &step["tell"];
+                    if let Some(rule) = tell.get("when") {
+                        value_type(rule, env, &format!("{at}.tell.when"), diags);
+                    }
+                    let never = tell["never"].as_array().into_iter().flatten();
+                    for (n, word) in never.enumerate().filter(|(_, word)| !word.is_string()) {
+                        value_type(word, env, &format!("{at}.tell.never.{n}"), diags);
+                    }
+                }
                 if step.get("time").is_some() {
                     for (field, text) in crate::timers::faults(step) {
                         diags.push(diag(&format!("{at}.{field}"), text));
@@ -2667,6 +2680,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
             "ask",
             "sealed",
             "time",
+            "tell",
         ],
         "unseal" => &["asked", "whose", "next"],
         "observe" => &crate::table_talk::KEYS,

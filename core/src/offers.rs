@@ -30,6 +30,11 @@ pub fn offers(view: &str) -> Result<String, String> {
     if let Some(journey) = crate::journeys::offer::summary(view) {
         body["journey"] = journey;
     }
+    let told = view["actor"].as_str().unwrap_or("").to_string();
+    let told = crate::table_talk::shown(&view["signals"], &told, |seat| name_of(view, seat));
+    if !told.is_empty() {
+        body["signals"] = json!(told);
+    }
     if let Some(turn) = turn(view) {
         body["turn"] = turn.shown(&view["seats"]);
     }
@@ -243,15 +248,17 @@ fn track_rows(view: &Value) -> Vec<Value> {
         .collect()
 }
 
+fn name_of(view: &Value, seat: &str) -> String {
+    let mut rows = view["seats"].as_array().into_iter().flatten();
+    let row = rows.find(|row| row["id"] == seat);
+    let name = row.and_then(|row| row["name"].as_str());
+    name.unwrap_or(seat).to_string()
+}
+
 /// An open question that tells what others said calls them by their names.
 fn name_people(view: &mut Value) {
-    let seats = view["seats"].clone();
-    let name = |seat: &str| {
-        let mut rows = seats.as_array().into_iter().flatten();
-        let row = rows.find(|row| row["id"] == seat);
-        let name = row.and_then(|row| row["name"].as_str());
-        name.unwrap_or(seat).to_string()
-    };
+    let named = json!({"seats": view["seats"]});
+    let name = |seat: &str| name_of(&named, seat);
     if let Some(pause) = view.pointer_mut("/pending/pause") {
         crate::table_talk::name_prompt(pause, name);
     }

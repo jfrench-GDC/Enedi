@@ -242,6 +242,8 @@ struct Runner {
     /// What somebody at the table wrote down, by the name of the result and by
     /// whose action it was.
     observed: Obj,
+    /// The messages that seats sent each other.
+    signals: Vec<Value>,
     /// What time the host says it is, in milliseconds.
     now: i64,
     profile: Obj,
@@ -1807,6 +1809,7 @@ impl Runner {
         runner.seating = data["seating"].clone();
         runner.sealed = data["sealed"].as_object().cloned().unwrap_or_default();
         runner.observed = data["observed"].as_object().cloned().unwrap_or_default();
+        runner.signals = data["signals"].as_array().cloned().unwrap_or_default();
         runner.now = data["now"].as_i64().unwrap_or(0);
         runner.effects = data
             .get("effects")
@@ -1998,6 +2001,7 @@ impl Runner {
             seating: Value::Null,
             sealed: Obj::new(),
             observed: Obj::new(),
+            signals: vec![],
             now: 0,
             profile,
             tracks,
@@ -3435,6 +3439,9 @@ impl Runner {
             return Ok("next");
         }
         if self.mem_get(&key, "value").is_none() {
+            if step["tell"].is_object() {
+                self.told_seats(step)?;
+            }
             if !self.queue.is_empty() {
                 let value = self.queue.remove(0);
                 self.mem_set(&key, "value", value);
@@ -3478,8 +3485,14 @@ impl Runner {
             return Ok("next");
         }
         let raw = self.mem_get(&key, "value").cloned().unwrap_or(Value::Null);
+        // What a message says, in the words of its answer.
+        let mut says = String::new();
         let value = if let Some(most) = step.get("write").and_then(i64_of) {
-            json!(written(&raw, most)?)
+            says = written(&raw, most)?;
+            if step["tell"].is_object() {
+                self.may_say(step, &says)?;
+            }
+            json!(says)
         } else if step.get("external").is_some() {
             match external_value(step, &raw) {
                 Some(value) => value,
@@ -3501,6 +3514,10 @@ impl Runner {
             let every = rows.into_iter().any(|row| !row["each"].is_null());
             if given.is_none() && (every || found(&step["options"]).is_some()) {
                 return Err("Unknown option".into());
+            }
+            if let Some(row) = &given {
+                let label = row["label"].as_str().map(str::to_string);
+                says = label.unwrap_or_else(|| json_str(&row["id"]));
             }
             if let Some(name) = step["name_as"].as_str() {
                 let said = given
@@ -3525,7 +3542,7 @@ impl Runner {
         }
         if let Some(name) = step.get("as").and_then(Value::as_str) {
             let visibility = step.get("visibility").and_then(Value::as_str).unwrap_or(
-                if step.get("participant").is_some() {
+                if step.get("participant").is_some() || step["tell"].is_object() {
                     "owner"
                 } else {
                     "public"
@@ -3539,6 +3556,9 @@ impl Runner {
             if let Some(participant) = step.get("participant") {
                 self.top_mut().map["locals_meta"][name]["owner"] = participant.clone();
             }
+        }
+        if step["tell"].is_object() {
+            self.send_message(step, &key, &says)?;
         }
         self.mem_set(&key, "phase", json!("done"));
         Ok("next")
@@ -6406,6 +6426,9 @@ impl Runner {
         if let Some(most) = step.get("write") {
             pause["write"] = most.clone();
         }
+        if step["tell"].is_object() {
+            pause["tell"] = json!(true);
+        }
         if step.get("external").map(|v| v.is_object()).unwrap_or(false) {
             pause["external"] = step["external"].clone();
             pause["type"] = step.get("type").cloned().unwrap_or(Value::Null);
@@ -6861,6 +6884,9 @@ impl Runner {
         }
         if !self.observed.is_empty() {
             session["observed"] = json!(self.observed);
+        }
+        if !self.signals.is_empty() {
+            session["signals"] = json!(self.signals);
         }
         if json!(self.cards) != crate::piles::seed_cards(&self.doc) {
             session["cards"] = json!(self.cards);

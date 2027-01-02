@@ -165,6 +165,7 @@ impl<'a> Flow<'a> {
             let mut level = guard.max(read).max(declared(Some(step), false));
             if matches!(op, "draw" | "search" | "token_draw")
                 || (op == "reveal" && map.get("reveal") == Some(&Value::Bool(false)))
+                || map.contains_key("tell")
                 || (map.contains_key("participant") && !map.contains_key("visibility"))
             {
                 level = level.max(Seen::Actor);

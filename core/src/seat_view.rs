@@ -425,6 +425,9 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     if kept["observed"].is_object() {
         view["observed"] = kept["observed"].clone();
     }
+    if kept["signals"].is_array() {
+        view["signals"] = kept["signals"].clone();
+    }
     if crate::card_play::used(&document) {
         view["tricks"] = document["tricks"].clone();
     }

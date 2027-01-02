@@ -312,6 +312,58 @@ impl Runner {
     }
 }
 
+impl Runner {
+    /// The seats that hear a message from whoever answers now.
+    pub(super) fn told_seats(&mut self, step: &Value) -> Result<Vec<String>, String> {
+        let from = json_str(&self.top().map["actor"]);
+        let mut seats = self.asked_seats(&step["tell"])?;
+        seats.retain(|seat| *seat != from);
+        match seats.is_empty() {
+            true => Err(table_talk::NOBODY.into()),
+            false => Ok(seats),
+        }
+    }
+
+    /// Refuse a message with words it may not use. The question stays open then.
+    pub(super) fn may_say(&mut self, step: &Value, words: &str) -> Result<(), String> {
+        let mut never = vec![];
+        for word in step["tell"]["never"].as_array().into_iter().flatten() {
+            never.push(match word {
+                Value::String(word) => word.clone(),
+                node => json_str(&self.eval_maybe(Some(node))?),
+            });
+        }
+        table_talk::unsaid(words, &never, step["tell"]["most"].as_i64())
+    }
+
+    /// Hand a message to the seats it is for, and to nobody else.
+    pub(super) fn send_message(
+        &mut self,
+        step: &Value,
+        key: &str,
+        words: &str,
+    ) -> Result<(), String> {
+        let to = self.told_seats(step)?;
+        let from = self.top().map["actor"].clone();
+        let row = json!({"from": from, "to": to, "words": words});
+        let name = step["as"].as_str().unwrap_or("").to_string();
+        self.top_mut().map["locals_meta"][name.as_str()]["told"] = json!({"from": from, "to": to});
+        // The step's memory is part of what other seats are sent.
+        self.mem_set(key, "value", json!(true));
+        self.signals.push(row);
+        let old = self.signals.len().saturating_sub(table_talk::KEPT);
+        self.signals.drain(..old);
+        if step["tell"]["seen"] != "nothing" {
+            let procedure = self.top().map.get("id").cloned().unwrap_or(Value::Null);
+            self.events.push(
+                json!({"id": "signalled", "for": "table", "procedure": procedure,
+                "payload": {"from": from, "to": to}}),
+            );
+        }
+        Ok(())
+    }
+}
+
 /// What the GM answered, as the value it stands for.
 fn gm_said(open: &Value, given: &Value) -> Value {
     let said = given.get("value").or(given.get("option")).unwrap_or(given);

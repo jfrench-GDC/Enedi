@@ -274,6 +274,7 @@ impl Desk {
         });
         view["sealed"] = crate::commitments::left(&kept("sealed", Value::Null));
         view["observed"] = kept("observed", Value::Null);
+        view["signals"] = kept("signals", Value::Null);
         if let Some(open) = &self.open {
             let mut open = open.clone();
             if open["pause"]["pick"].is_object() {

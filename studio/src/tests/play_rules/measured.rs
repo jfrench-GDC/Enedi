@@ -85,3 +85,34 @@ fn a_correction_asks_for_the_same_thing_once_more() {
     assert_eq!(step["reason"], true);
     assert_ne!(step["as"], first["as"]);
 }
+
+#[test]
+fn a_blank_book_sends_one_player_a_word_that_has_limits() {
+    let mut a = asking();
+    let at = steps(&a).as_array().map_or(0, Vec::len);
+    let ask = format!("{AT}/steps/{at}");
+    let rt = &mut a.0;
+    choose(rt, &format!("{AT}/add-step"), "choice");
+    press_on(rt, &format!("engine-step-{at}"));
+    by_keyboard(rt, &format!("{ask}/tell"));
+    by_keyboard(rt, &format!("{ask}/tell/next"));
+    assert!(rt.find(&format!("{ask}/tell/never")).is_none());
+    choose(rt, &format!("{ask}/gives"), "text");
+    press_on(rt, &format!("{ask}/tell/never"));
+    type_into(rt, "ship, harbour");
+    press(rt, rune::Key::Enter);
+    settle(rt);
+    a.shot(1280, 1400, "/tmp/message-step.png");
+    let step = steps(&a)[at].clone();
+    assert_eq!(
+        step["tell"],
+        json!({"who": "next", "never": ["ship", "harbour"]}),
+        "{step}"
+    );
+    // A question for everyone has no one sender, so its answers are open again.
+    let rt = &mut a.0;
+    rt.set_viewport((1200.0, 760.0), 1.0);
+    settle(rt);
+    choose(rt, &format!("{ask}/participant"), "everyone");
+    assert!(steps(&a)[at]["tell"].is_null());
+}

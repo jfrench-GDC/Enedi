@@ -4035,6 +4035,14 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
     if let Some(clock) = crate::answer_clock::line(k, authored, preview) {
         column = column.child(clock);
     }
+    // The latest messages that only this seat may read.
+    let told = authored["signals"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    for (n, line) in told.iter().enumerate().skip(told.len().saturating_sub(3)) {
+        let line = line.as_str().unwrap_or("");
+        column = column.child(shell::prose(k, line).key(format!("authored-signal-{n}")));
+    }
     if let Some(places) = authored_places(s, k, state, authored) {
         column = column.child(places);
     }

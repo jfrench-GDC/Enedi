@@ -578,6 +578,10 @@ impl Words<'_> {
                 if !timed.is_empty() {
                     said.push("time");
                 }
+                let tells = self.tells(step);
+                if !tells.is_empty() {
+                    said.push("tell");
+                }
                 let who = if given("ask") {
                     said.push("ask");
                     self.seat_asked(&step["ask"])
@@ -625,7 +629,7 @@ impl Words<'_> {
                         listed(&step["write"])
                     ));
                 }
-                line + &sealed + &timed
+                line + &sealed + &timed + &tells
             }
             "wait" => {
                 said.extend(["kind", "procedure", "optional", "prompt"]);
@@ -1446,6 +1450,32 @@ impl Words<'_> {
         line
     }
 
+    /// Who hears an answer that is a message, and what it may not say.
+    fn tells(&self, step: &Value) -> String {
+        let tell = &step["tell"];
+        if !tell.is_object() {
+            return String::new();
+        }
+        let mut line = format!(", which only {} hears", self.seat_asked(tell));
+        if let Some(most) = tell["most"].as_i64() {
+            line.push_str(&format!(", in at most {most} words"));
+        }
+        if let Some(never) = tell["never"].as_array().filter(|rows| !rows.is_empty()) {
+            let words: Vec<String> = never
+                .iter()
+                .map(|word| match word {
+                    Value::String(word) => format!("\u{201c}{word}\u{201d}"),
+                    node => self.value(node),
+                })
+                .collect();
+            line.push_str(&format!(", without {}", words.join(", ")));
+        }
+        if tell["seen"] == "nothing" {
+            line.push_str(", and nobody else learns that it was sent");
+        }
+        line
+    }
+
     /// How long a question stays open, and what happens then.
     fn timed(&self, step: &Value) -> String {
         let time = &step["time"];
@@ -1492,6 +1522,8 @@ impl Words<'_> {
             "next" => "the next seat".into(),
             "previous" => "the seat before".into(),
             "others" => "every other seat".into(),
+            "team" => "the rest of the team".into(),
+            "rivals" => "every seat outside the team".into(),
             _ => "every seat".to_string(),
         };
         let when = match &ask["when"] {

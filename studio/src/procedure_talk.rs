@@ -3,6 +3,8 @@
 //! An author says what has to be measured or looked at, who does it, who can
 //! object and who settles it. This file draws those choices and writes the
 //! `observe` step. A control shows up once it has something to decide.
+//!
+//! It also draws who hears an answer, for messages that not everyone may read.
 use super::*;
 use enedi_core::{seats, table_talk};
 use fields::{Entry, Input};
@@ -10,20 +12,20 @@ use fields::{Entry, Input};
 const KINDS: &[(&str, &str)] = &[("number", "A number"), ("boolean", "Yes or no")];
 const WRITERS: &[(&str, &str)] = &[
     ("", "The acting player"),
-    ("target", "The character this action is aimed at"),
-    ("next", "The next player round the table"),
+    ("target", "Whoever this is aimed at"),
+    ("next", "The next player"),
     ("previous", "The player before"),
     ("others", "Every other player"),
     ("everyone", "Everyone"),
     ("team", "The rest of the team"),
-    ("rivals", "Every player outside the team"),
+    ("rivals", "Every other team"),
     ("gm", "The GM"),
 ];
 const JUDGES: &[(&str, &str)] = &[
     ("gm", "The GM"),
     ("self", "The acting player"),
-    ("target", "The character this action is aimed at"),
-    ("next", "The next player round the table"),
+    ("target", "Whoever this is aimed at"),
+    ("next", "The next player"),
     ("previous", "The player before"),
 ];
 
@@ -221,7 +223,7 @@ impl Editor<'_> {
                 };
                 let mut rows = choices(&[("", otherwise)]);
                 for (id, who) in JUDGES {
-                    let words = format!("{who} settles it");
+                    let words = format!("{who} decides");
                     rows.push(((*id).to_string(), words));
                 }
                 pick(&rows, through(step, "judge"), |id| match id {
@@ -241,6 +243,152 @@ impl Editor<'_> {
                     .child(end("to", "The highest it can be", 100))
             }
         }
+    }
+}
+
+/// What the others learn about a message.
+const SEEN: &[(&str, &str)] = &[("that", "That it was sent"), ("nothing", "Nothing")];
+
+/// Whether an answer can go to some players only. It comes from one player then.
+pub(super) fn can_tell(step: &Value) -> bool {
+    !turns::together(step) && step["participant"] != "gm" && step["sealed"].is_null()
+}
+
+/// Keep a message in step with who sends it and how.
+pub(super) fn mend_tell(step: &mut serde_json::Map<String, Value>) {
+    let now = Value::Object(step.clone());
+    if !can_tell(&now) {
+        step.remove("tell");
+    } else if !now["write"].is_i64() {
+        if let Some(tell) = step.get_mut("tell").and_then(Value::as_object_mut) {
+            tell.remove("most");
+            tell.remove("never");
+        }
+    }
+}
+
+impl Editor<'_> {
+    /// Who hears the answer to a question, and what it may not say.
+    pub(super) fn who_hears(&self, site: &Site, step: &Value, label: &str, known: &Bindings) -> El {
+        let tell = &step["tell"];
+        let mut rows = choices(&[("", "Everyone")]);
+        // The GM has no seat that a message could go to. The GM reads them all.
+        let seats = WRITERS[1..].iter().filter(|(id, _)| *id != table_talk::GM);
+        rows.extend(seats.map(|(id, who)| {
+            let who = who.replacen(
+                |first: char| first.is_uppercase(),
+                &who[..1].to_lowercase(),
+                1,
+            );
+            (id.to_string(), format!("Only {who}"))
+        }));
+        let place = site.clone();
+        let mut panel = column().child(chooser(
+            self.s,
+            self.k,
+            &site.key("tell"),
+            label,
+            &rows,
+            through(tell, "who"),
+            move |s, who| {
+                place.edit(s, |step| {
+                    if who.is_empty() {
+                        step.as_object_mut().map(|step| step.remove("tell"));
+                    } else if step["tell"].is_object() {
+                        step["tell"]["who"] = json!(who);
+                    } else {
+                        step["tell"] = json!({ "who": who });
+                    }
+                })
+            },
+        ));
+        if !tell.is_object() {
+            return panel;
+        }
+        let at = site.child("tell");
+        let place = at.clone();
+        panel = panel.child(chooser(
+            self.s,
+            self.k,
+            &at.key("seen"),
+            "What the others learn",
+            &choices(SEEN),
+            tell["seen"].as_str().unwrap_or("that"),
+            move |s, seen| {
+                let seen = (seen == "nothing").then(|| json!(seen));
+                place.put(s, "seen", seen.unwrap_or_default())
+            },
+        ));
+        if !step["write"].is_i64() {
+            return panel;
+        }
+        let place = at.clone();
+        panel = panel.child(pickers::number_opt(
+            self.k,
+            self.s,
+            &at.key("most"),
+            "Most words",
+            tell["most"].as_i64(),
+            1..=99,
+            true,
+            move |s, n| place.put(s, "most", n.map_or(Value::Null, |n| json!(n))),
+        ));
+        let listed: Vec<Value> = tell["never"].as_array().cloned().unwrap_or_default();
+        let (words, kept): (Vec<Value>, Vec<Value>) =
+            listed.into_iter().partition(Value::is_string);
+        let shown: Vec<&str> = words.iter().filter_map(Value::as_str).collect();
+        let (place, others) = (at.clone(), kept.clone());
+        panel = panel.child(self.words(
+            &at.key("never"),
+            "Words they may not use, with commas between",
+            &shown.join(", "),
+            move |s, words| {
+                let words = words
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|word| !word.is_empty());
+                let all = words
+                    .map(|word| json!(word))
+                    .chain(others.clone())
+                    .collect();
+                place.put(s, "never", some_rows(all))
+            },
+        ));
+        // A word that an earlier step keeps, such as the one they have to guess.
+        let mut secret = choices(&[("", "Nothing else")]);
+        let texts = known.iter().filter(|(_, item)| item.kind == "text");
+        secret.extend(texts.map(|(id, item)| (id.clone(), item.label.clone())));
+        let now = kept
+            .first()
+            .map_or("", |row| through(row, "ref"))
+            .to_owned();
+        if secret.len() > 1 || !now.is_empty() {
+            let place = at.clone();
+            panel = panel.child(chooser(
+                self.s,
+                self.k,
+                &at.key("secret"),
+                "They may also not say",
+                &secret,
+                &now,
+                move |s, id| {
+                    let secret = (!id.is_empty()).then(|| json!({ "ref": id }));
+                    place.put(
+                        s,
+                        "never",
+                        some_rows(words.iter().cloned().chain(secret).collect()),
+                    )
+                },
+            ));
+        }
+        panel
+    }
+}
+
+fn some_rows(rows: Vec<Value>) -> Value {
+    match rows.is_empty() {
+        true => Value::Null,
+        false => json!(rows),
     }
 }
 
